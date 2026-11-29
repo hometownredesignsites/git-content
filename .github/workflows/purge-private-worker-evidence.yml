@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   discover_evidence:
-    if: github.event_name == 'schedule' && github.event.schedule != '17 4 * * *'
+    if: github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.event.schedule != '17 4 * * *')
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
@@ -111,8 +112,7 @@ jobs:
           --expected-manifest-sha256 "$MANIFEST_SHA256"
 
   purge:
-    if: github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *')
+    if: github.event_name == 'schedule' && github.event.schedule == '17 4 * * *'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the public retention utility
