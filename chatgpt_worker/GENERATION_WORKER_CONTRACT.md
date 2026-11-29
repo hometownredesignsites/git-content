@@ -101,7 +101,7 @@ supports per-file commits, use the epoch-specific paths, make each write
 idempotent, and update the job record last. On a conflict, re-read the latest
 branch and retry only if the same claim is still current. Never force-push,
 mark the job completed after a partial upload, or replace a result from another
-epoch. A daily public `git-content` Action prunes expired entries by rewriting
+epoch. A weekly public `git-content` Action prunes expired entries by rewriting
 only the isolated private `temp` branch to a fresh snapshot. This removes
 expired evidence from reachable branch history; GitHub may retain unreachable
 objects until its own garbage collection. The existing `publish_result.py`
