@@ -92,12 +92,12 @@ only the three HTML files under
 schema version 1, exact job ID and epoch, `created_at_utc`, `expires_at_utc`
 exactly seven days later, and each evidence file's relative path, byte count,
 and SHA-256. Read every candidate and evidence file back from its respective
-branch and verify exact bytes and hashes. Then dispatch the public
-`git-content` workflow with event type `worker-evidence-ready` and payload
-`job_id`, `claim_epoch`, and `worker_id`. Wait for the workflow to verify the
-latest private job claim, seven-day manifest, and evidence-file digests. Do not
-complete the job if the dispatch cannot be triggered or the workflow fails.
-After the workflow passes, conditionally update the job JSON with the candidate
+branch and verify exact bytes and hashes. The public `git-content` workflow
+scans the private `temp` branch every five minutes and creates one verification
+job per manifest matching a current unexpired claim. Wait for the public job
+named `verify-<job-id>-epoch-<claim-epoch>` to pass and confirm that it checked
+the same manifest digest you read back. Do not use `repository_dispatch`.
+After the matching workflow job passes, conditionally update the job JSON with the candidate
 digests, QA evidence digest, and temp-branch manifest metadata, using the latest
 job-file or branch version so concurrent claim changes fail closed. Prefer one
 multi-file update against the expected branch head. If the integration only
