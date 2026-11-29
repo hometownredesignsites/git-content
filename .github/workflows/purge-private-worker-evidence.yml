@@ -1,0 +1,92 @@
+name: Verify private worker evidence
+
+on:
+  push:
+    branches: [worker-evidence-ready]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover_evidence:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has_work: ${{ steps.discover.outputs.has_work }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          path: worker-code
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: chatgpt-worker
+          path: private-worker
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: temp
+          path: private-evidence
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+      - id: discover
+        env:
+          PYTHONPATH: worker-code
+        shell: bash
+        run: |
+          set -euo pipefail
+          python worker-code/chatgpt_worker/scripts/discover_temp_evidence.py \
+            --private-root private-worker \
+            --evidence-root private-evidence \
+            --private-commit "$(git -C private-worker rev-parse HEAD)" \
+            --evidence-commit "$(git -C private-evidence rev-parse HEAD)" \
+            --github-output "$GITHUB_OUTPUT"
+
+  verify-upload:
+    needs: discover_evidence
+    if: needs.discover_evidence.outputs.has_work == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover_evidence.outputs.matrix) }}
+    name: verify-${{ matrix.job_id }}-epoch-${{ matrix.claim_epoch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          path: worker-code
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: chatgpt-worker
+          path: private-worker
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: ${{ matrix.evidence_commit }}
+          path: private-evidence
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+      - name: Verify evidence against the current claim
+        env:
+          PYTHONPATH: worker-code
+          JOB_ID: ${{ matrix.job_id }}
+          CLAIM_EPOCH: ${{ matrix.claim_epoch }}
+          WORKER_ID: ${{ matrix.worker_id }}
+          MANIFEST_SHA256: ${{ matrix.manifest_sha256 }}
+        run: >-
+          python worker-code/chatgpt_worker/scripts/verify_temp_evidence.py
+          --private-root private-worker
+          --evidence-root private-evidence
+          --job-id "$JOB_ID"
+          --claim-epoch "$CLAIM_EPOCH"
+          --worker-id "$WORKER_ID"
+          --expected-manifest-sha256 "$MANIFEST_SHA256"
