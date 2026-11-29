@@ -6,7 +6,7 @@ import json
 import hashlib
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
@@ -383,7 +383,35 @@ class GitJobStore:
             if hashlib.sha256(content).hexdigest() != candidate["sha256"]:
                 raise QueueConflict(f"Candidate SHA-256 for {slot} does not match the private file")
         evidence = result_record.get("qa_evidence")
-        if evidence is not None:
+        if result_record.get("evidence_policy") == "private_temp_branch_7d":
+            temp = result_record.get("evidence_temp")
+            if not isinstance(evidence, dict) or evidence.get("filename") != "evidence/native-qa.json":
+                raise QueueConflict("Temporary evidence metadata must identify native-qa.json")
+            if (isinstance(evidence.get("bytes"), bool) or not isinstance(evidence.get("bytes"), int)
+                    or evidence["bytes"] < 1 or not isinstance(evidence.get("sha256"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", evidence["sha256"])):
+                raise QueueConflict("Temporary QA evidence digest metadata is invalid")
+            if not isinstance(temp, dict) or temp.get("branch") != "temp":
+                raise QueueConflict("Completed result has no private temp evidence reference")
+            expected_path = f"evidence/{job.get('job_id')}/epoch-{job.get('claim_epoch')}"
+            if temp.get("path") != expected_path:
+                raise QueueConflict("Temporary evidence path does not match the completed job epoch")
+            if (not isinstance(temp.get("manifest_sha256"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", temp["manifest_sha256"])):
+                raise QueueConflict("Temporary evidence manifest digest is invalid")
+            if (isinstance(temp.get("file_count"), bool) or not isinstance(temp.get("file_count"), int)
+                    or temp["file_count"] < 1 or isinstance(temp.get("total_bytes"), bool)
+                    or not isinstance(temp.get("total_bytes"), int) or temp["total_bytes"] < 1):
+                raise QueueConflict("Temporary evidence size metadata is invalid")
+            try:
+                created = datetime.fromisoformat(str(temp["created_at_utc"]).replace("Z", "+00:00"))
+                expires = datetime.fromisoformat(str(temp["expires_at_utc"]).replace("Z", "+00:00"))
+            except (KeyError, ValueError) as error:
+                raise QueueConflict("Temporary evidence retention timestamps are invalid") from error
+            if (created.tzinfo is None or expires.tzinfo is None
+                    or expires.astimezone(timezone.utc) != created.astimezone(timezone.utc) + timedelta(days=7)):
+                raise QueueConflict("Temporary evidence must expire exactly seven days after creation")
+        elif evidence is not None:
             if not isinstance(evidence, dict):
                 raise QueueConflict("QA evidence metadata must be an object")
             evidence_path = run_path / str(evidence.get("filename", ""))

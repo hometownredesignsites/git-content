@@ -354,6 +354,29 @@ class GitStoreTests(unittest.TestCase):
             self.store.complete_job(self.job["job_id"], "worker-a", claimed["claim_epoch"], record, NOW)
         self.assertEqual(self.store.read_job(self.job["job_id"])["status"], "claimed")
 
+    def test_temp_branch_evidence_policy_allows_handoff_reader_without_result_branch_qa_file(self):
+        record = passing_result()
+        for slot, candidate in record["candidates"].items():
+            content = self.artifact_contents[candidate["filename"]]
+            candidate["bytes"] = len(content)
+            candidate["sha256"] = hashlib.sha256(content).hexdigest()
+        record.update({
+            "evidence_policy": "private_temp_branch_7d",
+            "qa_evidence": {"filename": "evidence/native-qa.json", "bytes": 10, "sha256": "b" * 64},
+            "evidence_temp": {
+                "branch": "temp",
+                "path": f"evidence/{self.job['job_id']}/epoch-1",
+                "created_at_utc": "2026-11-25T17:00:00Z",
+                "expires_at_utc": "2026-12-02T17:00:00Z",
+                "manifest_sha256": "c" * 64,
+                "file_count": 1,
+                "total_bytes": 10,
+            },
+        })
+        job = {**self.job, "claim_epoch": 1}
+        # The seeded candidate files exist on chatgpt-worker; native-qa.json does not.
+        GitJobStore._verify_result_files(self.seed, job, record)
+
     def test_publisher_commits_exact_artifacts_before_completing(self):
         publish_now = datetime.now(timezone.utc)
         claimed = self.store.update_job(
