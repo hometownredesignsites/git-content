@@ -15,7 +15,7 @@ from chatgpt_worker.scripts.purge_temp_evidence import PurgeError, parse_utc
 
 
 def verify(private_root: Path, evidence_root: Path, job_id: str, epoch: int, worker_id: str,
-           now: datetime | None = None) -> None:
+           now: datetime | None = None, expected_manifest_sha256: str | None = None) -> None:
     UUID(job_id)
     if epoch < 1 or not worker_id:
         raise PurgeError("Evidence claim identity is invalid.")
@@ -25,7 +25,9 @@ def verify(private_root: Path, evidence_root: Path, job_id: str, epoch: int, wor
         job = json.loads(jobs.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise PurgeError("Private generation job is missing or invalid.") from error
-    claim = job.get("claim") if isinstance(job, dict) else None
+    if not isinstance(job, dict):
+        raise PurgeError("Private generation job is missing or invalid.")
+    claim = job.get("claim")
     if (job.get("job_id") != job_id or job.get("claim_epoch") != epoch
             or job.get("status") not in {"claimed", "generating", "validating"}
             or not isinstance(claim, dict) or claim.get("worker_id") != worker_id
@@ -33,10 +35,18 @@ def verify(private_root: Path, evidence_root: Path, job_id: str, epoch: int, wor
         raise PurgeError("Evidence does not match the current unexpired worker claim.")
     base = evidence_root / "evidence" / job_id / f"epoch-{epoch}"
     manifest_path = base / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise PurgeError("Temp evidence manifest is missing or unsafe.")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = json.loads(manifest_bytes)
     except (OSError, json.JSONDecodeError) as error:
         raise PurgeError("Temp evidence manifest is missing or invalid.") from error
+    if not isinstance(manifest, dict):
+        raise PurgeError("Temp evidence manifest must be an object.")
+    if (expected_manifest_sha256 is not None
+            and hashlib.sha256(manifest_bytes).hexdigest() != expected_manifest_sha256):
+        raise PurgeError("Temp evidence changed after the scheduled verifier discovered it.")
     if (manifest.get("schema_version") != 1 or manifest.get("job_id") != job_id
             or manifest.get("claim_epoch") != epoch):
         raise PurgeError("Temp evidence manifest does not match this claim.")
@@ -62,6 +72,8 @@ def verify(private_root: Path, evidence_root: Path, job_id: str, epoch: int, wor
             raise PurgeError("Evidence file bytes or digest do not match the manifest.")
         if rel.name == "native-qa.json":
             qa = json.loads(content)
+            if not isinstance(qa, dict):
+                raise PurgeError("Native QA evidence must be a JSON object.")
             found_qa = (qa.get("job_id") == job_id and qa.get("claim_epoch") == epoch
                         and qa.get("native_qa_status") == "PASS")
     if not found_qa:
@@ -75,9 +87,11 @@ def main() -> int:
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--claim-epoch", required=True, type=int)
     parser.add_argument("--worker-id", required=True)
+    parser.add_argument("--expected-manifest-sha256")
     args = parser.parse_args()
     try:
-        verify(args.private_root, args.evidence_root, args.job_id, args.claim_epoch, args.worker_id)
+        verify(args.private_root, args.evidence_root, args.job_id, args.claim_epoch,
+               args.worker_id, expected_manifest_sha256=args.expected_manifest_sha256)
     except (PurgeError, OSError, ValueError, TypeError, KeyError) as error:
         print(f"Evidence verification failed: {error}", file=sys.stderr)
         return 1

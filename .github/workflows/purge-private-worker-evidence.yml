@@ -1,9 +1,8 @@
-name: Purge expired private worker evidence
+name: Verify and purge private worker evidence
 
 on:
-  repository_dispatch:
-    types: [worker-evidence-ready]
   schedule:
+    - cron: "*/5 * * * *"
     - cron: "17 4 * * *"
   workflow_dispatch:
 
@@ -15,9 +14,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-upload:
-    if: github.event_name == 'repository_dispatch'
+  discover_evidence:
+    if: github.event_name == 'schedule' && github.event.schedule != '17 4 * * *'
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has_work: ${{ steps.discover.outputs.has_work }}
     steps:
       - name: Check out the public verifier
         uses: actions/checkout@v4
@@ -26,7 +28,7 @@ jobs:
           path: worker-code
           persist-credentials: false
 
-      - name: Check out the private generation job
+      - name: Check out the private generation job branch
         uses: actions/checkout@v4
         with:
           repository: hometownredesignsites/git-content-private
@@ -44,12 +46,61 @@ jobs:
           token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
           persist-credentials: false
 
+      - name: Find evidence for current unexpired claims
+        id: discover
+        env:
+          PYTHONPATH: worker-code
+        shell: bash
+        run: |
+          set -euo pipefail
+          python worker-code/chatgpt_worker/scripts/discover_temp_evidence.py \
+            --private-root private-worker \
+            --evidence-root private-evidence \
+            --private-commit "$(git -C private-worker rev-parse HEAD)" \
+            --evidence-commit "$(git -C private-evidence rev-parse HEAD)" \
+            --github-output "$GITHUB_OUTPUT"
+
+  verify-upload:
+    needs: discover_evidence
+    if: needs.discover_evidence.outputs.has_work == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover_evidence.outputs.matrix) }}
+    name: verify-${{ matrix.job_id }}-epoch-${{ matrix.claim_epoch }}
+    steps:
+      - name: Check out the public verifier
+        uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          path: worker-code
+          persist-credentials: false
+
+      - name: Check out the private generation job branch
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: chatgpt-worker
+          path: private-worker
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+
+      - name: Check out the discovered private temp evidence snapshot
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: ${{ matrix.evidence_commit }}
+          path: private-evidence
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+
       - name: Verify evidence against the current claim
         env:
           PYTHONPATH: worker-code
-          JOB_ID: ${{ github.event.client_payload.job_id }}
-          CLAIM_EPOCH: ${{ github.event.client_payload.claim_epoch }}
-          WORKER_ID: ${{ github.event.client_payload.worker_id }}
+          JOB_ID: ${{ matrix.job_id }}
+          CLAIM_EPOCH: ${{ matrix.claim_epoch }}
+          WORKER_ID: ${{ matrix.worker_id }}
+          MANIFEST_SHA256: ${{ matrix.manifest_sha256 }}
         run: >-
           python worker-code/chatgpt_worker/scripts/verify_temp_evidence.py
           --private-root private-worker
@@ -57,9 +108,11 @@ jobs:
           --job-id "$JOB_ID"
           --claim-epoch "$CLAIM_EPOCH"
           --worker-id "$WORKER_ID"
+          --expected-manifest-sha256 "$MANIFEST_SHA256"
 
   purge:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *')
     runs-on: ubuntu-latest
     steps:
       - name: Check out the public retention utility
@@ -89,7 +142,10 @@ jobs:
           fi
 
           empty_tree="$(git -C private-worker hash-object -t tree -w --stdin </dev/null)"
-          initial_commit="$(git -C private-worker -c user.name='ChatGPT Evidence Branch Setup' -c user.email='chatgpt-evidence-setup@users.noreply.github.com' commit-tree "$empty_tree" -m 'Initialize private worker evidence temp branch')"
+          initial_commit="$(git -C private-worker \
+            -c user.name='ChatGPT Evidence Branch Setup' \
+            -c user.email='chatgpt-evidence-setup@users.noreply.github.com' \
+            commit-tree "$empty_tree" -m 'Initialize private worker evidence temp branch')"
           if git -C private-worker push origin "$initial_commit:refs/heads/temp"; then
             echo "Created the isolated private temp branch with an empty root commit."
             exit 0
@@ -101,7 +157,6 @@ jobs:
           fi
           echo "Could not create the isolated private temp branch."
           exit 1
-
 
       - name: Purge expired evidence from the isolated temp branch
         run: python worker-code/chatgpt_worker/scripts/purge_temp_evidence.py --repo private-worker
