@@ -1,0 +1,82 @@
+name: Purge expired private worker evidence
+
+on:
+  repository_dispatch:
+    types: [worker-evidence-ready]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-worker-evidence-retention
+  cancel-in-progress: false
+
+jobs:
+  verify-upload:
+    if: github.event_name == 'repository_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the public verifier
+        uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          path: worker-code
+          persist-credentials: false
+
+      - name: Check out the private generation job
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: chatgpt-worker
+          path: private-worker
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+
+      - name: Check out the private temp evidence branch
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: temp
+          path: private-evidence
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+
+      - name: Verify evidence against the current claim
+        env:
+          PYTHONPATH: worker-code
+          JOB_ID: ${{ github.event.client_payload.job_id }}
+          CLAIM_EPOCH: ${{ github.event.client_payload.claim_epoch }}
+          WORKER_ID: ${{ github.event.client_payload.worker_id }}
+        run: >-
+          python worker-code/chatgpt_worker/scripts/verify_temp_evidence.py
+          --private-root private-worker
+          --evidence-root private-evidence
+          --job-id "$JOB_ID"
+          --claim-epoch "$CLAIM_EPOCH"
+          --worker-id "$WORKER_ID"
+
+  purge:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the public retention utility
+        uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          path: worker-code
+          persist-credentials: false
+
+      - name: Check out the private queue branch
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: chatgpt-worker
+          path: private-worker
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          fetch-depth: 0
+
+      - name: Purge expired evidence from the isolated temp branch
+        run: python worker-code/chatgpt_worker/scripts/purge_temp_evidence.py --repo private-worker
