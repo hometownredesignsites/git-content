@@ -92,7 +92,7 @@ only the three HTML files under
 schema version 1, exact job ID and epoch, `created_at_utc`, `expires_at_utc`
 exactly seven days later, and each evidence file's relative path, byte count,
 and SHA-256. Read every candidate and evidence file back from its respective
-branch and verify exact bytes and hashes. After reading back evidence, advance the public `git-content:worker-evidence-ready` signal branch with an empty commit and a generic message containing no job, worker, or business data. This push starts the public verifier, which scans `temp` and creates one job per manifest matching a current unexpired claim. Wait for the job named `verify-<job-id>-epoch-<claim-epoch>` to pass and confirm it checked the same manifest digest. Do not use `repository_dispatch` or put candidate/evidence content on a public branch.
+branch and verify exact bytes and hashes. After reading back evidence, update only `signal.json` on the public `git-content:worker-evidence-ready` branch with a fresh random nonce. Commit that marker using the observed branch head as parent and a non-force ref update. Include no job, worker, or business data and no candidate/evidence files. The push starts the public verifier, which scans `temp` and creates one job per manifest matching a current unexpired claim. Wait for `verify-<job-id>-epoch-<claim-epoch>` to pass and confirm it checked the same manifest digest. Do not use `repository_dispatch` or put candidate/evidence content on a public branch.
 After the matching workflow job passes, conditionally update the job JSON with the candidate
 digests, QA evidence digest, and temp-branch manifest metadata, using the latest
 job-file or branch version so concurrent claim changes fail closed. Prefer one
