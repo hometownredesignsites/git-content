@@ -84,19 +84,33 @@ publisher-compatible evidence contract for the exact JSON shape.
 
 Using the GitHub integration, re-read the latest job immediately before
 publishing and verify its status, worker ID, epoch, and unexpired lease. Write
-the three HTML files and all evidence under
+only the three HTML files under
 `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` on the private
-`chatgpt-worker` branch without changing their bytes. Read the remote files
-back and verify their byte counts and SHA-256 values. Then conditionally update
-the job JSON with the artifact commit, result digests, and completed status,
-using the latest job-file or branch version so concurrent claim changes fail
-closed. Prefer one multi-file commit against the expected branch head. If the
-integration only supports per-file commits, use the epoch-specific path, make
-each write idempotent, and update the job record last. On a conflict, re-read
-the latest branch and retry only if the same claim is still current. Never
-force-push, mark the job completed after a partial upload, or replace a result
-from another epoch. The existing `publish_result.py` remains a local Git
-publisher/validator; it is not the production scheduled-runner write path.
+`chatgpt-worker` branch. Write the complete evidence tree, including
+`evidence/native-qa.json`, to the private `temp` branch under
+`evidence/<job-id>/epoch-<claim-epoch>/`. Include a `manifest.json` with
+schema version 1, exact job ID and epoch, `created_at_utc`, `expires_at_utc`
+exactly seven days later, and each evidence file's relative path, byte count,
+and SHA-256. Read every candidate and evidence file back from its respective
+branch and verify exact bytes and hashes. Then dispatch the public
+`git-content` workflow with event type `worker-evidence-ready` and payload
+`job_id`, `claim_epoch`, and `worker_id`. Wait for the workflow to verify the
+latest private job claim, seven-day manifest, and evidence-file digests. Do not
+complete the job if the dispatch cannot be triggered or the workflow fails.
+After the workflow passes, conditionally update the job JSON with the candidate
+digests, QA evidence digest, and temp-branch manifest metadata, using the latest
+job-file or branch version so concurrent claim changes fail closed. Prefer one
+multi-file update against the expected branch head. If the integration only
+supports per-file commits, use the epoch-specific paths, make each write
+idempotent, and update the job record last. On a conflict, re-read the latest
+branch and retry only if the same claim is still current. Never force-push,
+mark the job completed after a partial upload, or replace a result from another
+epoch. A daily public `git-content` Action prunes expired entries by rewriting
+only the isolated private `temp` branch to a fresh snapshot. This removes
+expired evidence from reachable branch history; GitHub may retain unreachable
+objects until its own garbage collection. The existing `publish_result.py`
+remains a local Git publisher/validator and is not the production scheduled-runner
+write path.
 
 The persisted result record is built from exact bytes:
 
@@ -104,8 +118,18 @@ The persisted result record is built from exact bytes:
 {
   "run_path": "results/<result_slug>/run-<job-id>-epoch-<claim-epoch>",
   "qa_status": "PASS",
-  "artifact_commit": "<40-character private branch commit>",
+  "evidence_policy": "private_temp_branch_7d",
+  "artifact_commit": "<40-character private candidate commit>",
   "qa_evidence": {"filename": "evidence/native-qa.json", "bytes": 1, "sha256": "<64 lowercase hex>"},
+  "evidence_temp": {
+    "branch": "temp",
+    "path": "evidence/<job-id>/epoch-<claim-epoch>",
+    "created_at_utc": "<UTC timestamp>",
+    "expires_at_utc": "<created_at_utc plus seven days>",
+    "manifest_sha256": "<64 lowercase hex>",
+    "file_count": 1,
+    "total_bytes": 1
+  },
   "candidates": {
     "forty": {"filename": "candidate-forty.html", "bytes": 1, "sha256": "<64 lowercase hex>", "qa_status": "PASS"},
     "landed": {"filename": "candidate-landed.html", "bytes": 1, "sha256": "<64 lowercase hex>", "qa_status": "PASS"},
