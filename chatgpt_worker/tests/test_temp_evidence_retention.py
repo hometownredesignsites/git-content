@@ -91,6 +91,40 @@ class TempEvidenceRetentionTests(unittest.TestCase):
             count = subprocess.check_output(["git", "--git-dir", str(remote), "rev-list", "--count", "refs/heads/temp"], text=True).strip()
             self.assertEqual(count, "1")
 
+    def test_weekly_snapshot_rewrites_history_even_when_fixture_was_already_deleted(self):
+        with tempfile.TemporaryDirectory(prefix="temp-evidence-history-only-") as temp:
+            root = Path(temp)
+            remote = root / "private.git"
+            seed = root / "seed"
+            subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-b", "temp", str(seed)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed), "config", "user.name", "Retention Test"], check=True)
+            subprocess.run(["git", "-C", str(seed), "config", "user.email", "retention@example.invalid"], check=True)
+            fixture = seed / "evidence" / "33333333-3333-4333-8333-333333333333" / "epoch-1" / "synthetic-fixture.json"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text('{"synthetic":true}\n', encoding="utf-8")
+            subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(seed), "commit", "-m", "add synthetic fixture"], check=True, capture_output=True)
+            original_blob = subprocess.check_output(["git", "-C", str(seed), "rev-parse", "HEAD:evidence/33333333-3333-4333-8333-333333333333/epoch-1/synthetic-fixture.json"], text=True).strip()
+            fixture.unlink()
+            subprocess.run(["git", "-C", str(seed), "add", "-u"], check=True)
+            subprocess.run(["git", "-C", str(seed), "commit", "-m", "remove synthetic fixture"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(remote)], check=True)
+            subprocess.run(["git", "-C", str(seed), "push", "origin", "temp"], check=True, capture_output=True)
+            checkout = root / "checkout"
+            subprocess.run(["git", "clone", "--quiet", "--branch", "temp", str(remote), str(checkout)], check=True, capture_output=True)
+
+            removed = purge(checkout, datetime(2026, 11, 29, tzinfo=timezone.utc))
+
+            self.assertEqual(removed, 0)
+            head = subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/temp"], text=True).strip()
+            count = subprocess.check_output(["git", "--git-dir", str(remote), "rev-list", "--count", head], text=True).strip()
+            tree = subprocess.check_output(["git", "--git-dir", str(remote), "ls-tree", "-r", "--name-only", head], text=True)
+            self.assertEqual(count, "1")
+            self.assertEqual(tree, "")
+            self.assertEqual(subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", f"{head}^{{tree}}"], text=True).strip(), "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+            self.assertEqual(subprocess.check_output(["git", "--git-dir", str(remote), "cat-file", "-t", original_blob], text=True).strip(), "blob")
+
 
 if __name__ == "__main__":
     unittest.main()

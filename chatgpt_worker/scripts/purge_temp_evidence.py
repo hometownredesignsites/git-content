@@ -99,10 +99,10 @@ def purge(repo: Path, now: datetime | None = None) -> int:
         base, expiry = validate_entry(root, path)
         if expiry <= now:
             expired.append(base)
-    if not expired:
-        return 0
+    has_evidence = evidence.exists()
     git(repo, "switch", "--orphan", "temp-retention-snapshot")
-    git(repo, "checkout", "refs/remotes/origin/temp", "--", "evidence")
+    if has_evidence:
+        git(repo, "checkout", "refs/remotes/origin/temp", "--", "evidence")
     for base in expired:
         for child in sorted(base.rglob("*"), reverse=True):
             if child.is_symlink():
