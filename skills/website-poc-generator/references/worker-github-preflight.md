@@ -31,15 +31,16 @@ Before the first production claim, validate write semantics with synthetic data 
 - On an isolated private test branch, publish one synthetic candidate and one synthetic evidence package using blobs, trees, commits, and a ref update. Read them back, compare exact bytes and SHA-256, and confirm the observed head advanced from the recorded parent.
 - On an isolated synthetic job branch, perform a claim-fenced update for a fake job. Construct a second update from the stale parent and confirm the ref update is rejected and the head remains unchanged. Then reread the current claim and demonstrate that a valid update based on the latest head succeeds. Use fake IDs and timestamps only.
 - On three isolated `content-post` test branches, stage synthetic Forty, Landed, and Story files with the established queue and draft paths and metadata shape. Read back all three branches and verify exact bytes and digests. Update the synthetic job to handed-off only after all three readbacks pass.
+- On git-content:worker-evidence-ready, create one empty generic commit based on the observed head and advance the ref without force. Confirm it starts the public evidence verifier and that the run and jobs can be inspected. The commit must contain no job identifiers, business data, candidate files, or evidence.
 - Delete the temporary test branches after recording results. If the integration cannot remove them, report their exact names for cleanup and do not run further tests that create branches.
 
 Record each operation, observed old/new ref SHA, readback digest, stale-update result, and cleanup result. Do not include real business content in the test. A tool listing, repository-level `push: true`, source code, or secret name is not proof that these behaviors work.
 
 ## Evidence verifier
 
-The private repository must expose the isolated `temp` branch. The public workflow scans it every five minutes and creates one matrix job per manifest that matches a current unexpired claim. Verify the branch directly and confirm the exact workflow exists on `git-content:chatgpt-worker`. Do not call `repository_dispatch`; the connected integration does not need that operation.
+The private repository must expose the isolated `temp` branch. The public workflow listens for pushes to `git-content:worker-evidence-ready`; each push scans `temp` and creates one matrix job per manifest matching a current unexpired claim. Verify the signal branch exists and confirm the exact workflow exists on `git-content:chatgpt-worker`. Do not call `repository_dispatch`; the connected integration does not need that operation.
 
-After publishing evidence, inspect public `git-content` workflow runs and their jobs. Require a passing job named exactly `verify-<job-id>-epoch-<claim-epoch>`. Confirm the run used the SHA-256 of the manifest just read back. If no matching job appears after the next scheduled scan, or it fails, do not complete the job.
+After publishing and reading back evidence, advance `git-content:worker-evidence-ready` with an empty commit whose message is generic and contains no job ID, worker ID, or business data. This commit is only a trigger; it must contain no files or evidence. Inspect public `git-content` workflow runs and their jobs. Require a passing job named exactly `verify-<job-id>-epoch-<claim-epoch>`. Confirm the run used the SHA-256 of the manifest just read back. If the signal update conflicts, the Action does not start, no matching job appears, or it fails, do not complete the job.
 
 ## Slot staging and claim fencing
 
@@ -54,7 +55,7 @@ Before claiming, confirm:
 - The exact public and private contract files are readable.
 - The private `chatgpt-worker` and `temp` branches are accessible.
 - Controlled private candidate/evidence writes and byte-for-byte readback pass.
-- The scheduled verifier workflow is available and its per-job run can be inspected.
+- The public signal branch can be advanced with an empty generic commit and the resulting verifier run can be inspected.
 - Controlled staging/readback passes on all three isolated content-post test branches.
 - A stale claim/ref update is rejected and a valid current-head update succeeds.
 - Temporary test branches were removed.
