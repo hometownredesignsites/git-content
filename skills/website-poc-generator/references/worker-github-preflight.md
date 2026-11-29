@@ -24,21 +24,17 @@ For a branch update, read the current ref and tree, record the branch head SHA, 
 
 After each successful update, fetch every changed file again. Compare decoded bytes and SHA-256 values to the submitted bytes. On a ref conflict, reread the branch and job, then repeat only if the same job ID, worker ID, claim epoch, and unexpired lease are still current. Never update a stale claim or overwrite a conflicting immutable slot snapshot.
 
-## Controlled integration capability test
+## No branch creation during preflight
 
-Before the first production claim, validate write semantics with synthetic data on uniquely named temporary branches. Do not use the production queue branch, evidence `temp` branch, or the three production slot branches for probes.
+Never create a branch for generation, capability testing, or evidence storage. The private repository has one evidence intermediary: its existing `temp` branch. Reuse it for all runs; store each run under its job-and-epoch path and let the weekly retention Action remove expired entries. Do not create per-run evidence branches or synthetic branches in `git-content-private` or `content-post`.
 
-- On an isolated private test branch, publish one synthetic candidate and one synthetic evidence package using blobs, trees, commits, and a ref update. Read them back, compare exact bytes and SHA-256, and confirm the observed head advanced from the recorded parent.
-- On an isolated synthetic job branch, perform a claim-fenced update for a fake job. Construct a second update from the stale parent and confirm the ref update is rejected and the head remains unchanged. Then reread the current claim and demonstrate that a valid update based on the latest head succeeds. Use fake IDs and timestamps only.
-- On three isolated `content-post` test branches, stage synthetic Forty, Landed, and Story files with the established queue and draft paths and metadata shape. Read back all three branches and verify exact bytes and digests. Update the synthetic job to handed-off only after all three readbacks pass.
-- On `git-content:worker-evidence-ready`, update only `signal.json` with a fresh random nonce, create a commit based on the observed head, and advance the ref without force. Confirm it starts the public evidence verifier and that the run and jobs can be inspected. The commit must contain only the nonce marker and no job identifiers, business data, candidate files, or evidence.
-- Delete the temporary test branches after recording results. If the integration cannot remove them, report their exact names for cleanup and do not run further tests that create branches.
+Do not write synthetic candidate, evidence, queue, or slot data to production refs. If write/readback, claim-fencing, or slot-staging behavior cannot be verified through read-only inspection or an owner-provided test environment that requires no new branches and does not touch production data, mark that capability BLOCKED or UNVERIFIED. Report the exact missing operation and the kind of isolated environment needed. Do not claim a production job or change schedule state to compensate.
 
-Record each operation, observed old/new ref SHA, readback digest, stale-update result, and cleanup result. Do not include real business content in the test. A tool listing, repository-level `push: true`, source code, or secret name is not proof that these behaviors work.
+The existing public `worker-evidence-ready` branch may be used to verify the nonce-only push trigger: update only `signal.json` with a fresh random nonce, parent the commit to the observed head, and advance with `force=false`. Record the signal commit SHA and inspect the matching Action run by `head_sha`. This tests the public trigger and discovery job only; a skipped matrix verification job does not prove manifest verification. Do not add job IDs, business data, candidates, or evidence to the public signal branch.
 
 ## Evidence verifier
 
-The private repository must expose the isolated `temp` branch. The public workflow listens for pushes to `git-content:worker-evidence-ready`; each push scans `temp` and creates one matrix job per manifest matching a current unexpired claim. Confirm the exact workflow exists on `git-content:chatgpt-worker` and is also present at `.github/workflows/purge-private-worker-evidence.yml` on `git-content:worker-evidence-ready`. GitHub evaluates the workflow from the pushed branch. Keep its discover and verify jobs synchronized with the default-branch workflow; the signal-branch copy does not need the scheduled purge job. Do not call `repository_dispatch`; the connected integration does not need that operation.
+The private repository must expose its single existing `temp` evidence branch. The public workflow listens for pushes to `git-content:worker-evidence-ready`; each push scans `temp` and creates one matrix job per manifest matching a current unexpired claim. Confirm the exact workflow exists on `git-content:chatgpt-worker` and is also present at `.github/workflows/purge-private-worker-evidence.yml` on `git-content:worker-evidence-ready`. GitHub evaluates the workflow from the pushed branch. Keep its discover and verify jobs synchronized with the default-branch workflow; the signal-branch copy does not need the scheduled purge job. Do not call `repository_dispatch`; the connected integration does not need that operation.
 
 After publishing and reading back evidence, update only `signal.json` on `git-content:worker-evidence-ready` with a fresh random nonce and no job ID, worker ID, or business data. Create a commit based on the observed branch head and advance the ref without force. Record its commit SHA. Inspect public `git-content` workflow runs for a run whose `head_sha` equals that signal commit, then inspect its jobs. Require a passing job named exactly `verify-<job-id>-epoch-<claim-epoch>` and confirm it checked the SHA-256 of the manifest just read back. If the signal update conflicts, the Action does not start, no matching job appears, or it fails, do not complete the job.
 
@@ -53,11 +49,10 @@ For production queue updates, reread the specific job and validate job ID, worke
 Before claiming, confirm:
 - The exact public and private contract files are readable.
 - The private `chatgpt-worker` and `temp` branches are accessible.
-- Controlled private candidate/evidence writes and byte-for-byte readback pass.
+- Private candidate/evidence write and exact-byte readback are confirmed without creating branches or writing synthetic data to production refs; otherwise report them BLOCKED or UNVERIFIED.
 - The public signal branch can be advanced with a nonce-only marker and the resulting verifier run can be inspected.
 - The evidence verifier workflow exists on both `chatgpt-worker` and `worker-evidence-ready`, and its discover and verify jobs match.
-- Controlled staging/readback passes on all three isolated content-post test branches.
-- A stale claim/ref update is rejected and a valid current-head update succeeds.
-- Temporary test branches were removed.
+- Slot staging/readback and claim-fenced updates are confirmed without creating branches or writing synthetic data to production refs; otherwise report them BLOCKED or UNVERIFIED.
+- No per-run evidence branch was created; all run evidence uses the existing private `temp` branch.
 
 If any item is BLOCKED or UNVERIFIED, report its exact repository, branch, file path or operation, evidence observed, and what is required to clear it. Do not claim a production job, change schedule state, or report READY until every item passes. A new job must also be individually checked for claimability before it is claimed.
