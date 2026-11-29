@@ -1,8 +1,10 @@
 name: Verify and purge private worker evidence
 
 on:
+  push:
+    branches:
+      - worker-evidence-ready
   schedule:
-    - cron: "*/5 * * * *"
     - cron: "17 4 * * *"
   workflow_dispatch:
 
@@ -15,8 +17,7 @@ concurrency:
 
 jobs:
   discover_evidence:
-    if: github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.event.schedule != '17 4 * * *')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
