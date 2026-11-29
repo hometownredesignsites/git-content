@@ -1,43 +1,62 @@
 # Queue worker GitHub preflight
 
-Use this checklist for scheduled queue-worker runs before claiming any production job. The GitHub repository browser may return a directory listing when given a directory path; request the exact file path below. A listing for a directory does not mean the contract is absent.
+Run this before claiming a production generation job. The skill is read from public `git-content:chatgpt`; worker contracts and workflows are on public default branch `git-content:chatgpt-worker`.
 
-## Repositories, branches, and files
+## Read the exact contract files
 
-Keep the branch roles explicit. The public skill remains on `hometownredesignsites/git-content:chatgpt`; the public worker contract and workflow are on `hometownredesignsites/git-content:chatgpt-worker`, which is the public repository's default branch.
+Request each file directly. A directory listing is not proof that a file is absent.
 
-Read these individual files:
+1. `git-content:chatgpt` — `skills/website-poc-generator/SKILL.md`.
+2. `git-content:chatgpt-worker` — `chatgpt_worker/GENERATION_WORKER_CONTRACT.md`.
+3. `git-content:chatgpt-worker` — `chatgpt_worker/README.md`.
+4. `git-content-private:chatgpt-worker` — `private_automation/queue/generation/README.md`.
+5. `git-content-private:chatgpt-worker` — `private_automation/queue/generation/schemas/job.schema.json`.
+6. If the scheduler supplies a job ID, `git-content-private:chatgpt-worker` — `private_automation/queue/generation/jobs/<job-id>.json`.
+7. `git-content:chatgpt-worker` — `.github/workflows/purge-private-worker-evidence.yml`.
 
-1. Skill instructions: `hometownredesignsites/git-content`, branch `chatgpt`, file `skills/website-poc-generator/SKILL.md`.
-2. Worker contract: `hometownredesignsites/git-content`, branch `chatgpt-worker`, file `chatgpt_worker/GENERATION_WORKER_CONTRACT.md`.
-3. Worker operations: `hometownredesignsites/git-content`, branch `chatgpt-worker`, file `chatgpt_worker/README.md`.
-4. Private queue contract: `hometownredesignsites/git-content-private`, branch `chatgpt-worker`, file `private_automation/queue/generation/README.md`.
-5. Private job schema: `hometownredesignsites/git-content-private`, branch `chatgpt-worker`, file `private_automation/queue/generation/schemas/job.schema.json`.
-6. For a specific job, read `private_automation/queue/generation/jobs/<job-id>.json` from that same private branch. Use the job ID provided by the scheduler or obtained from the private queue; do not substitute an example job.
-7. Evidence verification workflow: `hometownredesignsites/git-content`, branch `chatgpt-worker`, file `.github/workflows/purge-private-worker-evidence.yml`. Confirm that it declares the `worker-evidence-ready` repository-dispatch event before attempting dispatch. Do not search for this workflow in the private repository.
+If a leaf path is denied or unavailable, report the repository, branch, path, and exact tool response. Do not claim the worker contract is missing based on a folder response or broad search.
 
-If a tool returns a folder response for one of these paths, request the listed leaf file directly. If that exact file is denied or unavailable, report its repository, branch, path, and the tool response. Do not conclude that a contract or capability is missing based only on a directory response or a broad repository search.
+## GitHub operations and safe writes
 
-## Capability gate
+The connected integration may expose GitHub database operations such as `fetch_file`, `create_blob`, `create_tree`, `create_commit`, and `update_ref` instead of a local Git shell. Use the operations actually documented by that integration. The checked-in publisher scripts that invoke local `git` subprocesses are reference implementations; do not assume they run in ChatGPT or have credentials.
 
-Before claiming, confirm that the connected GitHub integration can perform the required operations in this run:
+For a branch update, read the current ref and tree, record the branch head SHA, and fetch the exact files needed for the transition. Decode `fetch_file` Base64 content before parsing or hashing it. Build blobs from the exact bytes, create a tree based on the observed tree, and create a commit whose parent is the observed head. Advance the ref only with a non-force fast-forward update. If the integration requires an expected-head precondition, confirm its documented behavior rejects a changed head atomically; never use force merely to make a stale update succeed. If the tool cannot provide a non-force fast-forward or an equivalent atomic compare-and-swap, mark the write capability BLOCKED.
 
-- Read the private generation job and current claim state from `git-content-private:chatgpt-worker`.
-- Update that job with claim fencing and conflict detection; retain the exact job ID, `claim_epoch`, `worker_id`, and lease in the current run context.
-- Write candidate HTML to the assigned results path on `git-content-private:chatgpt-worker`, and evidence plus its seven-day manifest to the matching path on `git-content-private:temp`.
-- Read back every candidate and evidence file and verify exact bytes and SHA-256 values.
-- Dispatch `worker-evidence-ready` to public `git-content` with the exact job ID, claim epoch, and worker ID, then inspect the resulting Action conclusion and require success.
-- Stage and verify all three immutable snapshots on `content-post` branches `chatgpt-slot1`, `chatgpt-slot2`, and `chatgpt-slot3`; update the private job's handoff state only after all three are verified.
+After each successful update, fetch every changed file again. Compare decoded bytes and SHA-256 values to the submitted bytes. On a ref conflict, reread the branch and job, then repeat only if the same job ID, worker ID, claim epoch, and unexpired lease are still current. Never update a stale claim or overwrite a conflicting immutable slot snapshot.
 
-This is a read-only preflight: do not create probe commits or test files on production job, evidence, or slot branches. Verify operation availability from the connected integration's documented tools and access to the exact repositories and branches. A secret name or workflow file alone does not prove the scheduled worker can use the capability. If an operation cannot be confirmed before the claim, mark that operation unverified and stop without claiming; report the specific blocker. Do not disable or re-enable the scheduled automation yourself.
+## Controlled integration capability test
 
-## Failure report
+Before the first production claim, validate write semantics with synthetic data on uniquely named temporary branches. Do not use the production queue branch, evidence `temp` branch, or the three production slot branches for probes.
 
-When preflight is blocked, state:
+- On an isolated private test branch, publish one synthetic candidate and one synthetic evidence package using blobs, trees, commits, and a ref update. Read them back, compare exact bytes and SHA-256, and confirm the observed head advanced from the recorded parent.
+- On an isolated synthetic job branch, perform a claim-fenced update for a fake job. Construct a second update from the stale parent and confirm the ref update is rejected and the head remains unchanged. Then reread the current claim and demonstrate that a valid update based on the latest head succeeds. Use fake IDs and timestamps only.
+- On three isolated `content-post` test branches, stage synthetic Forty, Landed, and Story files with the established queue and draft paths and metadata shape. Read back all three branches and verify exact bytes and digests. Update the synthetic job to handed-off only after all three readbacks pass.
+- Delete the temporary test branches after recording results. If the integration cannot remove them, report their exact names for cleanup and do not run further tests that create branches.
 
-- That no production job was claimed and no customer files or repository state were changed.
-- The exact repository, branch, file path, or operation that failed.
-- Whether the failure was a directory response, access denial, missing branch/file, or unavailable GitHub operation.
-- Which required capability remains unverified.
+Record each operation, observed old/new ref SHA, readback digest, stale-update result, and cleanup result. Do not include real business content in the test. A tool listing, repository-level `push: true`, source code, or secret name is not proof that these behaviors work.
 
-Do not report a contract as missing when its exact leaf file was not successfully requested. Do not claim the worker is ready merely because repository files or Actions secrets exist.
+## Evidence verifier
+
+The private repository must expose the isolated `temp` branch. The public workflow scans it every five minutes and creates one matrix job per manifest that matches a current unexpired claim. Verify the branch directly and confirm the exact workflow exists on `git-content:chatgpt-worker`. Do not call `repository_dispatch`; the connected integration does not need that operation.
+
+After publishing evidence, inspect public `git-content` workflow runs and their jobs. Require a passing job named exactly `verify-<job-id>-epoch-<claim-epoch>`. Confirm the run used the SHA-256 of the manifest just read back. If no matching job appears after the next scheduled scan, or it fails, do not complete the job.
+
+## Slot staging and claim fencing
+
+Confirm access to `content-post` branches `chatgpt-slot1`, `chatgpt-slot2`, and `chatgpt-slot3`. Use the integration operations and controlled test above to establish non-force, conflict-checked updates and exact-byte readback on all three. Preserve the established site slug, queue batch snapshot, draft, and metadata paths. Stage every slot before changing the real job's handoff status. If any slot conflicts or fails readback, leave the job pending and report the partial state; never mark it handed off.
+
+For production queue updates, reread the specific job and validate job ID, worker ID, claim epoch, active status, and lease before committing. Build updates on the latest observed branch head and use non-force fast-forward or verified atomic compare-and-swap. On conflict, reread and validate the same claim before retrying. After generation completion the claim is cleared; handoff updates must instead confirm the completed result and reserved batch ID, and only mark `handed_off` after all three slot readbacks pass.
+
+## Readiness gate and failure report
+
+Before claiming, confirm:
+
+- The exact public and private contract files are readable.
+- The private `chatgpt-worker` and `temp` branches are accessible.
+- Controlled private candidate/evidence writes and byte-for-byte readback pass.
+- The scheduled verifier workflow is available and its per-job run can be inspected.
+- Controlled staging/readback passes on all three isolated content-post test branches.
+- A stale claim/ref update is rejected and a valid current-head update succeeds.
+- Temporary test branches were removed.
+
+If any item is BLOCKED or UNVERIFIED, report its exact repository, branch, file path or operation, evidence observed, and what is required to clear it. Do not claim a production job, change schedule state, or report READY until every item passes. A new job must also be individually checked for claimability before it is claimed.
