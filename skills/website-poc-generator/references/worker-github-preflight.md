@@ -38,7 +38,7 @@ Record each operation, observed old/new ref SHA, readback digest, stale-update r
 
 ## Evidence verifier
 
-The private repository must expose the isolated `temp` branch. The public workflow listens for pushes to `git-content:worker-evidence-ready`; each push scans `temp` and creates one matrix job per manifest matching a current unexpired claim. Verify the signal branch exists and confirm the exact workflow exists on `git-content:chatgpt-worker`. Do not call `repository_dispatch`; the connected integration does not need that operation.
+The private repository must expose the isolated `temp` branch. The public workflow listens for pushes to `git-content:worker-evidence-ready`; each push scans `temp` and creates one matrix job per manifest matching a current unexpired claim. Confirm the exact workflow exists on `git-content:chatgpt-worker` and is also present at `.github/workflows/purge-private-worker-evidence.yml` on `git-content:worker-evidence-ready`. GitHub evaluates the workflow from the pushed branch, so keep the signal-branch copy synchronized with the default-branch workflow. Do not call `repository_dispatch`; the connected integration does not need that operation.
 
 After publishing and reading back evidence, update only `signal.json` on `git-content:worker-evidence-ready` with a fresh random nonce and no job ID, worker ID, or business data. Create a commit based on the observed branch head and advance the ref without force. Record its commit SHA. Inspect public `git-content` workflow runs for a run whose `head_sha` equals that signal commit, then inspect its jobs. Require a passing job named exactly `verify-<job-id>-epoch-<claim-epoch>` and confirm it checked the SHA-256 of the manifest just read back. If the signal update conflicts, the Action does not start, no matching job appears, or it fails, do not complete the job.
 
@@ -55,6 +55,7 @@ Before claiming, confirm:
 - The private `chatgpt-worker` and `temp` branches are accessible.
 - Controlled private candidate/evidence writes and byte-for-byte readback pass.
 - The public signal branch can be advanced with a nonce-only marker and the resulting verifier run can be inspected.
+- The evidence verifier workflow exists on both `chatgpt-worker` and `worker-evidence-ready` and is synchronized.
 - Controlled staging/readback passes on all three isolated content-post test branches.
 - A stale claim/ref update is rejected and a valid current-head update succeeds.
 - Temporary test branches were removed.
