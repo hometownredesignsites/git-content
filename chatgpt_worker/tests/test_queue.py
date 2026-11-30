@@ -24,6 +24,7 @@ from chatgpt_worker.queue import (
     stable_job_id,
 )
 from chatgpt_worker.scripts.handoff_content_post import stage_all
+from chatgpt_worker.scripts.test_synthetic_claim_lifecycle import exercise_transitions
 from chatgpt_worker.scripts.publish_result import assert_claim_provenance, collect_output
 
 
@@ -56,6 +57,14 @@ def passing_result() -> dict:
 
 
 class QueueTests(unittest.TestCase):
+    def test_synthetic_claim_lifecycle_exercises_fenced_transitions(self):
+        job_id, epoch, worker_id, result = exercise_transitions(NOW)
+        self.assertEqual(epoch, 2)
+        self.assertEqual(worker_id, "synthetic-writer-b")
+        self.assertTrue(result["synthetic"])
+        self.assertEqual(result["job_id"], job_id)
+        self.assertTrue(all(result["checks"].values()))
+
     def test_reconciliation_is_idempotent_and_ignores_other_provider(self):
         jobs, stats = reconcile_sources([SOURCE, {**SOURCE, "job_id": "44444444-4444-4444-8444-444444444444", "provider": "chatgpt"}], {}, NOW)
         again, again_stats = reconcile_sources([SOURCE], jobs, NOW)

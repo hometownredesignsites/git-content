@@ -61,3 +61,9 @@ jobs:
           --content-post-dir content-post
           --mode "$SLOT_MODE"
           --timezone "$ASSIGNMENT_TIMEZONE"
+
+      - name: Hand off completed ChatGPT generations to all three slots
+        env:
+          PRIVATE_RESULTS_TOKEN: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          CONTENT_POST_DISPATCH_TOKEN: ${{ secrets.CONTENT_POST_DISPATCH_TOKEN }}
+        run: python chatgpt_worker/scripts/handoff_content_post.py --all-pending
