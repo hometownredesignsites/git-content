@@ -72,8 +72,9 @@ current assignment. Do not claim a different job. The initial claim has a
 `current-todo/heartbeat.json` at least every 15 minutes with those values and a
 fresh UTC timestamp. A public GitHub Action validates the pulse and renews the
 lease using a fenced update. A stale or rejected heartbeat means stop work. If
-the worker context is lost, let the lease expire so the dispatcher can issue a
-new, higher epoch.
+the worker context is lost, an operator may use `queue_manager.py release-claim`
+after confirming the worker has stopped; otherwise let the lease expire. The
+dispatcher then issues a new, higher epoch, fencing off the old attempt.
 
 The skill writes one run-specific output directory. Pass the exact claim values,
 source row, and output directory into the skill; do not edit candidate HTML
