@@ -117,6 +117,37 @@ def expire_claim(job: dict[str, Any], now: datetime) -> dict[str, Any]:
     return result
 
 
+def release_claim(job: dict[str, Any], worker_id: str, now: datetime, epoch: int, reason: str) -> dict[str, Any]:
+    """Operator-authorized early release after the worker is confirmed stopped."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 200:
+        raise ValueError("A release reason of 1 to 200 characters is required")
+    claim_data = job.get("claim")
+    if not claim_data or job.get("status") not in {"claimed", "generating", "validating"}:
+        raise QueueConflict("Job has no active claim to release")
+    if epoch != job.get("claim_epoch"):
+        raise QueueConflict("Claim epoch is stale")
+    if worker_id != claim_data.get("worker_id"):
+        raise QueueConflict("Worker ID does not match the active claim")
+    if job.get("result") is not None:
+        raise QueueConflict("A job with a result cannot be released")
+
+    updated = deepcopy(job)
+    for attempt in reversed(updated.get("attempts", [])):
+        if attempt.get("claim_epoch") == epoch and attempt.get("status") == "active":
+            attempt["status"] = "failed"
+            attempt["finished_at_utc"] = timestamp(now)
+            attempt["failure_category"] = "operator_released"
+            attempt["release_reason"] = reason.strip()
+            break
+    else:
+        raise QueueConflict("No active attempt matches the current claim")
+
+    updated["status"] = "queued"
+    updated["claim"] = None
+    updated["updated_at_utc"] = timestamp(now)
+    return updated
+
+
 def claim(job: dict[str, Any], worker_id: str, now: datetime) -> dict[str, Any]:
     if not worker_id.strip():
         raise ValueError("worker_id is required")

@@ -46,6 +46,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("reconcile-intake", help="Import opted-in private source jobs idempotently")
     sub.add_parser("recover-expired", help="Return expired claims to the queue")
+    release_parser = sub.add_parser("release-claim", help="Release an interrupted claim after confirming its worker stopped")
+    release_parser.add_argument("--job-id", required=True)
+    release_parser.add_argument("--claim-epoch", required=True, type=int)
+    release_parser.add_argument("--worker-id", required=True)
+    release_parser.add_argument("--reason", required=True)
+    release_parser.add_argument("--confirm-worker-stopped", action="store_true", required=True)
     sub.add_parser("list", help="List queue state without customer fields")
     claim_parser = sub.add_parser("claim-next", help="Claim one job and publish it to current-todo atomically")
     claim_parser.add_argument("--worker-id", required=True)
@@ -75,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
             result = store.reconcile_intake()
         elif args.command == "recover-expired":
             result = store.recover_expired()
+        elif args.command == "release-claim":
+            result = store.release_claim(args.job_id, args.worker_id, args.claim_epoch, args.reason,
+                                         args.confirm_worker_stopped, utc_now())
         elif args.command == "list":
             jobs = store.list_jobs()
             result = {"total": len(jobs), "states": {state: sum(job.get("status") == state for job in jobs)

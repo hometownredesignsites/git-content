@@ -16,6 +16,7 @@ from uuid import UUID
 from chatgpt_worker.queue import (
     FINAL_FILES, QueueConflict, assert_current_claim, claim as claim_job, complete,
     expire_claim, heartbeat as heartbeat_job, mark_handed_off, parse_time,
+    release_claim as release_claim_transition,
     reconcile_sources, reserve_handoff, timestamp,
 )
 
@@ -155,7 +156,8 @@ class GitJobStore:
             return job, artifacts
 
     def update_job(self, job_id: str, transition: Callable[[dict[str, Any]], dict[str, Any]],
-                   validate: Callable[[Path, dict[str, Any], dict[str, Any]], None] | None = None) -> dict[str, Any]:
+                   validate: Callable[[Path, dict[str, Any], dict[str, Any]], None] | None = None,
+                   clear_heartbeat: tuple[str, int, str] | None = None) -> dict[str, Any]:
         """Apply a deterministic transition and commit it only if the read head wins CAS."""
         relative = self._job_path(job_id)
         last_error = ""
@@ -192,8 +194,14 @@ class GitJobStore:
                             assignment["completed_at_utc"] = updated.get("updated_at_utc")
                             assignment["lease_expires_at_utc"] = None
                         elif updated.get("claim") is None:
-                            assignment["status"] = "lease_expired" if updated.get("status") == "queued" else updated.get("status")
+                            last_attempt = updated.get("attempts", [])[-1] if updated.get("attempts") else {}
+                            assignment["status"] = (
+                                "released" if last_attempt.get("failure_category") == "operator_released"
+                                else "lease_expired" if updated.get("status") == "queued"
+                                else updated.get("status")
+                            )
                             assignment["lease_expires_at_utc"] = None
+                            assignment["heartbeat_at_utc"] = None
                         else:
                             assignment["status"] = "assigned"
                             assignment["lease_expires_at_utc"] = updated["claim"].get("lease_expires_at_utc")
@@ -201,11 +209,49 @@ class GitJobStore:
                         assignment["job"] = updated
                         assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                         changed_paths.append(CURRENT_TODO)
+                if clear_heartbeat is not None:
+                    expected_job_id, expected_epoch, expected_worker_id = clear_heartbeat
+                    heartbeat_path = checkout.joinpath(*HEARTBEAT_SIGNAL.parts)
+                    if heartbeat_path.is_file():
+                        try:
+                            signal = json.loads(heartbeat_path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError) as error:
+                            raise GitStoreError("The current-todo heartbeat signal is invalid; refusing release.") from error
+                        if (isinstance(signal, dict) and signal.get("job_id") == expected_job_id
+                                and signal.get("claim_epoch") == expected_epoch
+                                and signal.get("worker_id") == expected_worker_id):
+                            heartbeat_path.unlink()
+                            changed_paths.append(HEARTBEAT_SIGNAL)
                 if self._push(checkout, base, changed_paths, f"generation queue: update job {job_id}"):
                     return updated
                 last_error = "Private queue branch advanced concurrently."
             # The temporary checkout is removed before retrying from a fresh remote snapshot.
         raise GitStoreError(f"Private queue update did not converge after {self.retries} attempts. {last_error}")
+
+    def release_claim(self, job_id: str, worker_id: str, epoch: int, reason: str,
+                      confirm_worker_stopped: bool, now: datetime | None = None) -> dict[str, Any]:
+        """Release an interrupted claim with a fenced private-branch update."""
+        if confirm_worker_stopped is not True:
+            raise ValueError("Confirm that the previous worker has stopped before releasing its claim")
+        now = now or datetime.now(timezone.utc)
+
+        def validate(checkout: Path, _current: dict[str, Any], _updated: dict[str, Any]) -> None:
+            assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
+            try:
+                assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise QueueConflict("Current-todo assignment is missing or invalid; refusing release") from error
+            if (not isinstance(assignment, dict) or assignment.get("status") != "assigned"
+                    or assignment.get("job_id") != job_id or assignment.get("claim_epoch") != epoch
+                    or assignment.get("worker_id") != worker_id):
+                raise QueueConflict("Current-todo assignment does not match the requested claim; refusing release")
+
+        return self.update_job(
+            job_id,
+            lambda current: release_claim_transition(current, worker_id, now, epoch, reason),
+            validate=validate,
+            clear_heartbeat=(job_id, epoch, worker_id),
+        )
 
     def dispatch_next(self, worker_id: str, now: datetime | None = None) -> dict[str, Any]:
         """Atomically claim one customer and publish its current-todo assignment."""
