@@ -11,7 +11,7 @@ Run against each final saved HTML file and retain its byte count and SHA-256:
 - Required Forty, Landed, or Story template structure is present. Candidate CSS uses its assigned palette tokens. No visible template demo copy remains.
 - HTML5 UP/template and CC BY 3.0 credit is present in source comments in the HTML document and embedded stylesheet, but absent from visible page text/UI. Do not use a visible attribution footer.
 - All buttons have an accessible name. Every form field has a label or accessible name. The mobile menu uses one real `type="button"`, valid `aria-controls`/`aria-expanded`, and three direct `span[aria-hidden="true"]` bars.
-- Contact-form presence and identifiable fields match captured source evidence. A source-absent form remains absent. A source-present form preserves identifiable non-upload fields and uses a clearly disclosed non-submitting demo Send control.
+- Contact-form behavior follows captured source evidence. If the source form is `PRESENT`, preserve its identifiable non-upload fields and use a clearly disclosed non-submitting demo Send control. If `ABSENT`, keep the candidate form-free. If `UNVERIFIED`, follow the source-research safe fallback: do not add a form or inquiry fields, use only verified contact actions, and record the source-form status as `UNVERIFIED`. The safe fallback can pass native QA; it does not claim source-form parity. A candidate that adds a form while source status is `UNVERIFIED`, or contradicts a captured `PRESENT`/`ABSENT` result, fails this check.
 - No candidate offers file upload: reject file inputs, upload/attachment labels or controls, drop zones, and file-picker UI. Record each omitted source upload as `POLICY_NO_FILE_UPLOAD` with source position and evidence.
 - Every Wix production image URL is canonicalized to the observed original `/media/<asset-id>` URL. Preserve the discovered transformed URL and source location in evidence. Do not embed image bytes.
 
@@ -48,6 +48,8 @@ Capture a desktop and mobile viewport PNG per candidate when supported, plus a f
 ## Remote images and screenshots
 
 Remote Wix image retrieval and image-pixel inspection are not required QA checks in this runtime. Do not retry the known Wix limitation on every run, and do not treat missing remote image loads as candidate layout failures. If Chromium reports image elements incomplete, record `remote_images: UNAVAILABLE_KNOWN_RUNTIME_LIMIT` and classify the screenshots `layout_only_missing_remote_images`. Do not claim image relevance, crop, alt accuracy, decoded dimensions, resolution, or reuse terms were visually approved. Keep `image_content_status: UNVERIFIED`; it does not block `native_qa_status`.
+
+Source-research uncertainty is reported separately from native rendering and interaction QA. An unverified source form must trigger the form-free safe fallback above; record the source-fidelity limitation in `evidence/index.md`. It is not itself a native QA failure. Native QA still fails if the candidate invents a form, inquiry field, contact detail, or submission behavior.
 
 Use image URLs and observed alt text only as source-grounded placement hints. Do not invent substitute assets, embed image bytes, or create an external review request unless the user specifically asks for one.
 

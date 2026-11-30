@@ -18,12 +18,19 @@ The private queue claim is authoritative. Use the `job.row` fields as follows:
 
 Run the installed `website-poc-generator` skill in the active ChatGPT session.
 Do not translate this contract into GitHub Actions or call the legacy
-`chatgpt` generator. The skill must produce exactly these independent files:
+`chatgpt` generator. The required core outputs are these independent files:
 
 - `candidate-forty.html`
 - `candidate-landed.html`
 - `candidate-story.html`
 - `evidence/native-qa.json`
+- `evidence/index.md`
+- `evidence/candidate-ledger.json`
+- `evidence/run-state.json`
+
+The complete local evidence package also includes all digest-bound screenshots
+and other supporting QA artifacts required by the skill. The list above is the
+core output set, not a limit on referenced evidence files.
 
 Use the skill's exact-byte static and Chromium QA requirements. A candidate is
 eligible only when its exact saved bytes pass the skill's required checks. A
@@ -40,9 +47,9 @@ Simulation jobs use the private contract at
 They are local-only inputs, never placed in
 `private_automation/queue/jobs/`, and are never imported by queue reconciliation.
 Do not call `claim-next`, `complete`, the High-site poller, the legacy Action, or
-any `content-post` operation for a simulation. Keep generated files under the
-task's output directory and report the QA evidence in the task; do not push
-simulation artifacts to either repository.
+any `content-post` operation for a simulation. Keep the core output set and
+supporting evidence under the task's output directory and report the QA
+evidence in the task; do not push simulation artifacts to either repository.
 
 The simulation proves the skill invocation and QA contract only. Existing
 Git-backed queue tests cover the claim and persistence mechanics. It does not

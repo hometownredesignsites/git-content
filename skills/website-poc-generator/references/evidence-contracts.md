@@ -51,6 +51,7 @@ Record:
 - One candidate entry per template with final path, byte count, SHA-256, static check results, browser/version when available, desktop/tablet/mobile measurements, interaction results, desktop/mobile viewport screenshots, focused contact-section screenshots when a source form exists, failures, and repairs.
 - Session capability results for Python, Playwright, Chromium, exact-byte rendering, viewport control, screenshot capture, and screenshot pixel inspection.
 - `image_content_status: "UNVERIFIED"` with a short reason when images could not be inspected. This is informational and not a candidate blocking check.
+- Source-research limitations, including an unverified source contact form, in `evidence/index.md`. For an unverified form, the candidate must follow the form-free safe fallback in [QA requirements](qa-requirements.md). This records a fidelity limitation; it is not a native rendering/interaction QA check.
 
 Each check reports `PASS`, `FAIL`, `BLOCKED`, or `UNVERIFIED`, a short result, and evidence such as a selector, measured value, file path, or runtime error. Do not include official-suite fields or claim repository validator execution.
 
