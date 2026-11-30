@@ -78,7 +78,7 @@ jobs:
           ref: chatgpt-worker
           path: private-worker
           token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
-          persist-credentials: false
+          fetch-depth: 0
 
       - name: Check out the private temp evidence branch
         uses: actions/checkout@v4
@@ -126,7 +126,7 @@ jobs:
           ref: chatgpt-worker
           path: private-worker
           token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
-          persist-credentials: false
+          fetch-depth: 0
 
       - name: Check out the discovered private temp evidence snapshot
         uses: actions/checkout@v4
@@ -137,21 +137,32 @@ jobs:
           token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
           persist-credentials: false
 
-      - name: Verify evidence against the current claim
+      - name: Verify uploads and complete the job
         env:
           PYTHONPATH: worker-code
           JOB_ID: ${{ matrix.job_id }}
           CLAIM_EPOCH: ${{ matrix.claim_epoch }}
           WORKER_ID: ${{ matrix.worker_id }}
           MANIFEST_SHA256: ${{ matrix.manifest_sha256 }}
-        run: >-
-          python worker-code/chatgpt_worker/scripts/verify_temp_evidence.py
-          --private-root private-worker
-          --evidence-root private-evidence
-          --job-id "$JOB_ID"
-          --claim-epoch "$CLAIM_EPOCH"
-          --worker-id "$WORKER_ID"
-          --expected-manifest-sha256 "$MANIFEST_SHA256"
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth_header="$(git -C private-worker config --local --get http.https://github.com/.extraheader)"
+          if [[ -z "$auth_header" ]]; then
+            echo "Private queue checkout did not provide Git credentials for finalization."
+            exit 1
+          fi
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="$auth_header"
+          unset auth_header
+          python worker-code/chatgpt_worker/scripts/finalize_verified_job.py \
+            --private-root private-worker \
+            --evidence-root private-evidence \
+            --job-id "$JOB_ID" \
+            --claim-epoch "$CLAIM_EPOCH" \
+            --worker-id "$WORKER_ID" \
+            --expected-manifest-sha256 "$MANIFEST_SHA256"
 
   purge:
     if: github.event_name == 'schedule' && github.event.schedule == '17 4 * * 0'

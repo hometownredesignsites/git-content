@@ -1,5 +1,27 @@
 # ChatGPT worker queue core
 
+## Automatic worker handoff
+
+The public `.github/workflows/generation-queue-dispatch.yml` runs hourly. It
+recovers expired leases, then atomically claims at most one eligible customer
+and writes the assignment to the private
+`private_automation/queue/generation/current-todo/assignment.json` inbox. This
+file is the worker-facing equivalent of the content-post `todo-today` folder;
+the generation queue remains the source of truth. One active assignment is
+allowed globally, and the customer key prevents a completed customer from
+being queued again under a duplicate job.
+
+Create one hourly ChatGPT Scheduled task in the worker account to check that
+private assignment and process it when `status` is `assigned`. The worker must
+write a fresh `current-todo/heartbeat.json` at least every 15 minutes during
+work. The public `.github/workflows/generation-lease-heartbeat.yml` consumes
+fresh pulses and renews the claim only when job ID, epoch, worker ID, and lease
+all match. The verifier Action owns remote byte verification, queue completion,
+and advancing the assignment; the worker does not inspect Action runs or mark
+the job completed itself. Eligible paid ChatGPT plans support hourly Scheduled
+tasks; check the worker account's availability and task limits before enabling
+it.
+
 This branch contains the queue state implementation and the worker-to-skill handoff contract. The private production job contract is in `git-content-private:chatgpt-worker` at `private_automation/queue/generation/schemas/job.schema.json`. The test-only input contract is in `private_automation/queue/generation/simulation/job.schema.json` and is not imported by queue reconciliation.
 
 ## Reconcile locally
@@ -20,7 +42,11 @@ The command is dry-run by default. Add `--apply` to write new per-job JSON recor
 
 `git_store.py` adds the local Git-backed persistence adapter. Each update uses a fresh clone of the private branch, changes only the target job record, and pushes a fast-forward commit. Git rejects a stale competing push; the store rereads the newest branch and recomputes the transition with bounded retries. A rejected push with no remote-head change is treated as an operational error. This implementation supports local operation and tests; the production ChatGPT scheduled worker must use its GitHub integration with equivalent conflict detection and claim fencing, not assume a local Git credential helper is available.
 
-## Manual coordinator
+## Local/manual queue operations
+
+These commands are for an operator with an authenticated local Git checkout.
+Production assignment and heartbeat processing use the scheduled public
+Actions described above; a ChatGPT worker must not run these commands itself.
 
 `queue_manager.py` connects the private store to manual operations. Set `GIT_CONTENT_PRIVATE_REMOTE` if the remote URL differs from the default, and authenticate with the configured Git credential helper.
 
@@ -30,7 +56,7 @@ python chatgpt_worker/scripts/queue_manager.py list
 python chatgpt_worker/scripts/queue_manager.py claim-next --worker-id operator-1
 ```
 
-`claim-next` writes the claim to the private branch using a fast-forward compare-and-swap push and returns the job with its `claim_epoch`, `worker_id`, and lease. The successful Git push is the claim point. `worker_id` is an audit label and mismatch guard, not a secret or authentication factor. Use a unique ID for each scheduled invocation and retain the job ID, epoch, and worker ID in that invocation's active context. Do not write them to Git as a separate checkpoint. If the container or claim response is lost, do not guess or resume the claim: leave it for lease expiry, then run `recover-expired` and claim the next epoch. The returned job contains customer details and must be handled as private data.
+`claim-next` writes the claim and `current-todo/assignment.json` in one fast-forward compare-and-swap push. The successful Git push is the claim point. `worker_id` is an audit label and mismatch guard, not a secret or authentication factor. If the operator context is lost, do not guess or resume the claim: leave it for lease expiry, then run `recover-expired` and assign the next epoch. The returned job contains customer details and must be handled as private data.
 
 ```sh
 python chatgpt_worker/scripts/queue_manager.py heartbeat --job-id JOB_UUID --claim-epoch EPOCH_NUMBER --worker-id INVOCATION_ID
@@ -39,12 +65,9 @@ python chatgpt_worker/scripts/queue_manager.py complete --job-id JOB_UUID --clai
 python chatgpt_worker/scripts/queue_manager.py recover-expired
 ```
 
-`heartbeat-loop` renews the lease every 15 minutes by default; stop it when the
-work completes or is abandoned. It requires the job ID, epoch, and worker ID
-from the current invocation. If those values are unavailable after a restart,
-wait for lease expiry and claim a new epoch. If the scheduled task cannot run
-this local command, its GitHub integration must provide equivalent fenced
-heartbeat updates.
+`heartbeat-loop` is available only for local/manual operations. In production,
+the ChatGPT task writes the current-todo heartbeat mailbox and the public
+15-minute GitHub Action applies the fenced lease renewal.
 
 Completion verifies exact candidate byte counts and SHA-256 values before recording the result. Candidate HTML is stored under the private `chatgpt-worker` results path; full QA evidence is staged on the single existing private `temp` branch with a seven-day manifest. Reuse `temp` for every run; do not create per-run or test branches. After reading back private evidence, the worker updates only `signal.json` on the public `git-content:worker-evidence-ready` branch with a fresh random nonce. The non-force push starts a scan of `temp` and verifies manifests against current live claims. The worker waits for the matching `verify-<job-id>-epoch-<claim-epoch>` job before completing. No repository-dispatch operation is required, and no candidate/evidence content goes on the public signal branch. A weekly public workflow prunes expired temp entries by rebuilding only that branch's reachable history. GitHub may retain unreachable Git objects after a rewrite. The production scheduled worker uses its GitHub integration for fenced writes and must not publish customer evidence as a public Actions artifact. The local `scripts/publish_result.py` predates this split-storage contract and must not be used for production publication.
 

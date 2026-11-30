@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from chatgpt_worker.git_store import GitJobStore, GitStoreError  # noqa: E402
-from chatgpt_worker.queue import QueueConflict, claim, heartbeat  # noqa: E402
+from chatgpt_worker.queue import QueueConflict  # noqa: E402
 
 
 def utc_now() -> datetime:
@@ -24,18 +24,7 @@ def utc_now() -> datetime:
 
 
 def claim_next(store: GitJobStore, worker_id: str, now: datetime | None = None) -> dict[str, Any] | None:
-    if not worker_id.strip():
-        raise ValueError("worker_id is required.")
-    now = now or utc_now()
-    candidates = [job for job in store.list_jobs() if job.get("status") == "queued"]
-    candidates.sort(key=lambda job: (job.get("created_at_utc", ""), job.get("job_id", "")))
-    for job in candidates:
-        try:
-            claimed = store.update_job(job["job_id"], lambda current: claim(current, worker_id, now))
-        except QueueConflict:
-            continue
-        return {"job": claimed}
-    return None
+    return store.dispatch_next(worker_id, now)
 
 
 def load_result(path: Path) -> dict[str, Any]:
@@ -58,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("reconcile-intake", help="Import opted-in private source jobs idempotently")
     sub.add_parser("recover-expired", help="Return expired claims to the queue")
     sub.add_parser("list", help="List queue state without customer fields")
-    claim_parser = sub.add_parser("claim-next", help="Claim the oldest queued job")
+    claim_parser = sub.add_parser("claim-next", help="Claim one job and publish it to current-todo atomically")
     claim_parser.add_argument("--worker-id", required=True)
     heartbeat_parser = sub.add_parser("heartbeat", help="Renew a current worker lease")
     heartbeat_parser.add_argument("--job-id", required=True)
@@ -69,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     heartbeat_loop.add_argument("--claim-epoch", required=True, type=int)
     heartbeat_loop.add_argument("--worker-id", required=True)
     heartbeat_loop.add_argument("--interval-seconds", type=int, default=900)
+    sub.add_parser("apply-heartbeat-signal", help="Apply the current-todo worker pulse using a fenced queue update")
     complete_parser = sub.add_parser("complete", help="Verify private candidate bytes and finish a job")
     complete_parser.add_argument("--job-id", required=True)
     complete_parser.add_argument("--claim-epoch", required=True, type=int)
@@ -94,20 +84,16 @@ def main(argv: list[str] | None = None) -> int:
             if result is None:
                 result = {"status": "empty"}
         elif args.command == "heartbeat":
-            result = store.update_job(
-                args.job_id,
-                lambda job: heartbeat(job, args.worker_id, utc_now(), args.claim_epoch),
-            )
+            result = store.heartbeat_job(args.job_id, args.worker_id, args.claim_epoch, utc_now())
+        elif args.command == "apply-heartbeat-signal":
+            result = store.apply_heartbeat_signal(utc_now())
         elif args.command == "heartbeat-loop":
             if not 60 <= args.interval_seconds <= 1800:
                 raise ValueError("Heartbeat interval must be between 60 and 1800 seconds.")
             try:
                 while True:
                     try:
-                        renewed = store.update_job(
-                            args.job_id,
-                            lambda job: heartbeat(job, args.worker_id, utc_now(), args.claim_epoch),
-                        )
+                        renewed = store.heartbeat_job(args.job_id, args.worker_id, args.claim_epoch, utc_now())
                     except QueueConflict:
                         print(json.dumps({"status": "claim_no_longer_active", "job_id": args.job_id,
                                           "claim_epoch": args.claim_epoch}), flush=True)
