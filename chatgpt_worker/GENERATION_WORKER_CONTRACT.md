@@ -64,8 +64,11 @@ Candidate generation remains in the ChatGPT session. The worker must have
 permission to upload files to private results, private `temp`, and the public
 nonce-only signal branch.
 
-Use the exact `job_id`, `claim_epoch`, and `worker_id` in the current assignment.
-Do not claim a different job. While working, update
+Each worker account checks the shared assignment once daily at its staggered
+schedule time. Use the exact `job_id`, `claim_epoch`, and `worker_id` in the
+current assignment. Do not claim a different job. The initial claim has a
+36-hour pickup lease; the first accepted heartbeat changes it to a renewable
+60-minute active lease. While working, update
 `current-todo/heartbeat.json` at least every 15 minutes with those values and a
 fresh UTC timestamp. A public GitHub Action validates the pulse and renews the
 lease using a fenced update. A stale or rejected heartbeat means stop work. If

@@ -1,15 +1,22 @@
-# ChatGPT hourly generation task
+# Staggered daily generation task
 
-Create this as one recurring hourly Scheduled task in the ChatGPT worker
-account. Connect the GitHub app to `hometownredesignsites/git-content-private`
-with access to `chatgpt-worker` and `temp`, and to the public
-`hometownredesignsites/git-content` repository's `worker-evidence-ready`
-branch. Keep the task in the existing unlocked worker chat so it can use the
-installed `website-poc-generator` skill and connected GitHub app.
+Create one daily ChatGPT Scheduled task in each worker account, assigning each
+account a different time across the day. Connect the GitHub app to
+`hometownredesignsites/git-content-private` with access to `chatgpt-worker` and
+`temp`, and to the public `hometownredesignsites/git-content` repository's
+`worker-evidence-ready` branch. Keep each task in its existing unlocked worker
+chat so it can use the installed `website-poc-generator` skill and connected
+GitHub app.
+
+The public dispatcher checks the queue hourly and publishes at most one active
+assignment to `current-todo`. Any worker account may pick it up. The first
+account to start wins by writing a fresh heartbeat; other accounts must stand
+down while that heartbeat is fresh. The assignment has a 36-hour pickup lease,
+then a 60-minute lease renewed by GitHub Actions after the worker starts.
 
 ## Task instructions
 
-On every run:
+On every daily run:
 
 1. Read `private_automation/queue/generation/current-todo/assignment.json` from
    `git-content-private:chatgpt-worker`. If the file is absent, or its status
@@ -19,8 +26,8 @@ On every run:
    customer. If the lease has expired or the assignment identity changes, stop
    without publishing.
 3. Read the heartbeat mailbox. If it already has a fresh pulse for this same
-   assignment, another invocation is active; do nothing. If a prior pulse is
-   stale but the lease has not expired, do not take over; wait for the
+   assignment, another account or invocation is active; do nothing. If a prior
+   pulse is stale but the lease has not expired, do not take over; wait for the
    dispatcher to recover it with a new epoch. Otherwise write
    `private_automation/queue/generation/current-todo/heartbeat.json` with
    schema version 1, the exact job ID, claim epoch, worker ID, and a fresh UTC
