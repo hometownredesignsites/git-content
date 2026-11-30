@@ -231,7 +231,9 @@ def push_package_and_test_stale_ref(repo: Path, job_id: str,
     git(repo, "update-index", "--add", "--cacheinfo", f"100644,{stale_blob},{stale_path}",
         operation="add_stale_sibling_file")
     stale_tree = git(repo, "write-tree", operation="write_stale_sibling_tree").stdout.decode().strip()
-    stale_commit = git(repo, "commit-tree", stale_tree, "-p", base_head,
+    stale_commit = git(repo, "-c", "user.name=ChatGPT Worker Lifecycle Test", "-c",
+                       "user.email=chatgpt-worker-lifecycle@users.noreply.github.com",
+                       "commit-tree", stale_tree, "-p", base_head,
                        "-m", f"stale synthetic claim writer {job_id}",
                        operation="create_stale_sibling_commit").stdout.decode().strip()
     stale_push = git(repo, "push", "origin", f"{stale_commit}:refs/heads/temp",
