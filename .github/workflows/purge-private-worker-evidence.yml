@@ -7,6 +7,16 @@ on:
   schedule:
     - cron: "17 4 * * 0"
   workflow_dispatch:
+    inputs:
+      synthetic_manifest_job_id:
+        description: Optional job ID for a synthetic package already stored on private temp
+        required: false
+        type: string
+      synthetic_manifest_claim_epoch:
+        description: Claim epoch for the selected synthetic package
+        required: false
+        default: "1"
+        type: string
 
 permissions:
   contents: read
@@ -16,6 +26,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  synthetic_manifest_test:
+    if: github.event_name == 'workflow_dispatch' && inputs.synthetic_manifest_job_id != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the public verifier
+        uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          path: worker-code
+          persist-credentials: false
+
+      - name: Check out the selected private temp snapshot
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: temp
+          path: private-evidence
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          persist-credentials: false
+
+      - name: Verify the explicitly selected synthetic package
+        env:
+          PYTHONPATH: worker-code
+          JOB_ID: ${{ inputs.synthetic_manifest_job_id }}
+          CLAIM_EPOCH: ${{ inputs.synthetic_manifest_claim_epoch }}
+        run: >-
+          python worker-code/chatgpt_worker/scripts/verify_synthetic_temp_evidence.py
+          --evidence-root private-evidence
+          --job-id "$JOB_ID"
+          --claim-epoch "$CLAIM_EPOCH"
+
   discover_evidence:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
