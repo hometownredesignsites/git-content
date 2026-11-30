@@ -27,16 +27,25 @@ On every daily run:
    source row, result slug, and lease expiry. Never claim or select another
    customer. If the lease has expired or the assignment identity changes, stop
    without publishing.
-3. Read the heartbeat mailbox. If it already has a fresh pulse for this same
-   assignment, another account or invocation is active; do nothing. If a prior
-   pulse is stale but the lease has not expired, do not take over; wait for the
-   dispatcher to recover it with a new epoch. Otherwise write
+3. Read the heartbeat mailbox. If it has a fresh pulse for this same
+   assignment, another account or invocation may be active; do nothing. A
+   stale pulse is not, by itself, proof that the claim expired or was rejected.
+   For an ordinary scheduled invocation, do not replace a stale pulse unless
+   the previous worker is confirmed stopped. For a documented recovery after
+   the previous worker stopped, continue only when the live assignment and job
+   still match the same job ID, claim epoch, and worker ID, the claim lease is
+   unexpired, and the previous attempt confirms that it published no
+   candidates, evidence, or signal. Start a fresh local run, then write
    `private_automation/queue/generation/current-todo/heartbeat.json` with
-   schema version 1, the exact job ID, claim epoch, worker ID, and a fresh UTC
-   timestamp before generation and at least every 15 minutes while working.
-   If creating or updating the pulse conflicts, reread it; stop if a fresh
-   pulse now exists. The public GitHub heartbeat Action validates the pulse
-   and renews the lease. Do not update the job record or assignment directly.
+   schema version 1, those exact claim identifiers, and a fresh UTC timestamp
+   before generation and at least every 15 minutes while working. This fresh
+   mailbox pulse is the fenced renewal request; the public GitHub heartbeat
+   Action applies it to the job and renews the lease. Do not wait for an old
+   heartbeat timestamp to become fresh, and do not update the job record or
+   assignment directly. If the assignment changed, the claim lease expired,
+   another worker may still be active, or the pulse is rejected/superseded,
+   stop without publishing. If creating or updating the pulse conflicts,
+   reread the assignment and mailbox; stop if a competing fresh pulse exists.
 4. Invoke `$website-poc-generator` using the assigned company and website. Save
    the three candidates and full QA evidence locally. If the skill is not
    installed in this ChatGPT account, read and follow
