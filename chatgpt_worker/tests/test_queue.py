@@ -108,12 +108,12 @@ class QueueTests(unittest.TestCase):
 
     def test_expired_claim_requeues_same_job_and_preserves_attempt(self):
         job = claim(queued_job(), "worker-a", NOW)
-        recovered = expire_claim(job, datetime(2026, 11, 25, 18, 1, tzinfo=timezone.utc))
+        recovered = expire_claim(job, datetime(2026, 11, 27, 5, 1, tzinfo=timezone.utc))
         self.assertEqual(recovered["job_id"], job["job_id"])
         self.assertEqual(recovered["status"], "queued")
         self.assertIsNone(recovered["claim"])
         self.assertEqual(recovered["attempts"][0]["status"], "lease_expired")
-        next_claim = claim(recovered, "worker-b", datetime(2026, 11, 25, 18, 2, tzinfo=timezone.utc))
+        next_claim = claim(recovered, "worker-b", datetime(2026, 11, 27, 5, 2, tzinfo=timezone.utc))
         self.assertEqual(next_claim["claim_epoch"], 2)
         with self.assertRaises(QueueConflict):
             complete(next_claim, "worker-a", NOW, 1, passing_result())
