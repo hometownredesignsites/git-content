@@ -30,13 +30,16 @@ class LifecycleTestError(RuntimeError):
     pass
 
 
-def git(repo: Path, *args: str, input_bytes: bytes | None = None,
+def git(repo: Path, *args: str, operation: str,
+        input_bytes: bytes | None = None,
         check: bool = True) -> subprocess.CompletedProcess[bytes]:
     result = subprocess.run(["git", *args], cwd=repo, input=input_bytes,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             check=False, timeout=120)
     if check and result.returncode:
-        raise LifecycleTestError("Git operation failed; output is withheld.")
+        raise LifecycleTestError(
+            f"Git operation '{operation}' failed (exit {result.returncode}); output is withheld."
+        )
     return result
 
 
@@ -176,31 +179,44 @@ def write_package(root: Path, job_id: str, epoch: int, worker_id: str,
 
 def push_package_and_test_stale_ref(repo: Path, job_id: str,
                                     epoch: int, manifest_sha: str) -> None:
-    branch = git(repo, "branch", "--show-current").stdout.decode().strip()
+    branch = git(repo, "branch", "--show-current", operation="read_checkout_branch").stdout.decode().strip()
     if branch != "temp":
         raise LifecycleTestError("Synthetic lifecycle test must use the existing temp branch.")
-    git(repo, "fetch", "--quiet", "origin", "+refs/heads/temp:refs/remotes/origin/temp")
-    base_head = git(repo, "rev-parse", "refs/remotes/origin/temp").stdout.decode().strip()
-    git(repo, "reset", "--hard", base_head)
-    git(repo, "add", "--", f"evidence/{job_id}/epoch-{epoch}")
+    git(repo, "fetch", "--quiet", "origin", "+refs/heads/temp:refs/remotes/origin/temp",
+        operation="fetch_temp_before_test")
+    base_head = git(repo, "rev-parse", "refs/remotes/origin/temp",
+                    operation="read_temp_base_head").stdout.decode().strip()
+    git(repo, "reset", "--hard", base_head, operation="reset_to_temp_base")
+    git(repo, "add", "--", f"evidence/{job_id}/epoch-{epoch}",
+        operation="stage_synthetic_evidence")
     git(repo, "-c", "user.name=ChatGPT Worker Lifecycle Test", "-c",
         "user.email=chatgpt-worker-lifecycle@users.noreply.github.com",
-        "commit", "--quiet", "-m", f"test: synthetic claim lifecycle {job_id} epoch {epoch}")
-    winner = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
-    pushed = git(repo, "push", "origin", "HEAD:refs/heads/temp", check=False)
+        "commit", "--quiet", "-m", f"test: synthetic claim lifecycle {job_id} epoch {epoch}",
+        operation="commit_synthetic_evidence")
+    winner = git(repo, "rev-parse", "HEAD", operation="read_evidence_commit").stdout.decode().strip()
+    pushed = git(repo, "push", "origin", "HEAD:refs/heads/temp",
+                 operation="push_synthetic_evidence", check=False)
     if pushed.returncode:
         raise LifecycleTestError("Synthetic package push did not fast-forward the existing temp branch.")
 
-    git(repo, "fetch", "--quiet", "origin", "+refs/heads/temp:refs/remotes/origin/temp")
-    remote_head = git(repo, "rev-parse", "refs/remotes/origin/temp").stdout.decode().strip()
+    git(repo, "fetch", "--quiet", "origin", "+refs/heads/temp:refs/remotes/origin/temp",
+        operation="refresh_temp_after_push")
+    remote_head = git(repo, "rev-parse", "refs/remotes/origin/temp",
+                      operation="read_temp_after_push").stdout.decode().strip()
     if remote_head != winner:
         raise LifecycleTestError("Temp branch changed unexpectedly after the synthetic package push.")
-    remote_manifest = git(repo, "show", f"refs/remotes/origin/temp:evidence/{job_id}/epoch-{epoch}/manifest.json").stdout
+    remote_manifest = git(
+        repo, "show", f"refs/remotes/origin/temp:evidence/{job_id}/epoch-{epoch}/manifest.json",
+        operation="read_back_remote_manifest",
+    ).stdout
     if hashlib.sha256(remote_manifest).hexdigest() != manifest_sha:
         raise LifecycleTestError("Remote manifest readback digest did not match.")
     manifest = json.loads(remote_manifest)
     for entry in manifest["files"]:
-        remote_content = git(repo, "show", f"refs/remotes/origin/temp:{entry['path']}").stdout
+        remote_content = git(
+            repo, "show", f"refs/remotes/origin/temp:{entry['path']}",
+            operation="read_back_remote_evidence_file",
+        ).stdout
         if (len(remote_content) != entry["bytes"]
                 or hashlib.sha256(remote_content).hexdigest() != entry["sha256"]):
             raise LifecycleTestError("Remote synthetic lifecycle file failed exact-byte readback.")
@@ -208,17 +224,32 @@ def push_package_and_test_stale_ref(repo: Path, job_id: str,
     # Build a sibling commit from the observed old head and prove it cannot
     # replace the accepted winner through a normal non-force push.
     stale_blob = git(repo, "hash-object", "-w", "--stdin",
-                     input_bytes=b"stale synthetic writer\n").stdout.decode().strip()
+                     input_bytes=b"stale synthetic writer\n",
+                     operation="write_stale_sibling_blob").stdout.decode().strip()
     stale_path = f"evidence/{job_id}/epoch-{epoch}/stale-writer.json"
-    git(repo, "read-tree", base_head)
-    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{stale_blob},{stale_path}")
-    stale_tree = git(repo, "write-tree").stdout.decode().strip()
+    git(repo, "read-tree", base_head, operation="read_stale_sibling_base_tree")
+    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{stale_blob},{stale_path}",
+        operation="add_stale_sibling_file")
+    stale_tree = git(repo, "write-tree", operation="write_stale_sibling_tree").stdout.decode().strip()
     stale_commit = git(repo, "commit-tree", stale_tree, "-p", base_head,
-                       "-m", f"stale synthetic claim writer {job_id}").stdout.decode().strip()
-    stale_push = git(repo, "push", "origin", f"{stale_commit}:refs/heads/temp", check=False)
+                       "-m", f"stale synthetic claim writer {job_id}",
+                       operation="create_stale_sibling_commit").stdout.decode().strip()
+    stale_push = git(repo, "push", "origin", f"{stale_commit}:refs/heads/temp",
+                     operation="push_stale_sibling", check=False)
     if stale_push.returncode == 0:
         raise LifecycleTestError("GitHub accepted a stale sibling update to temp.")
-    remote_after_stale = git(repo, "ls-remote", "origin", "refs/heads/temp").stdout.decode().split()[0]
+    rejection_output = (stale_push.stdout + stale_push.stderr).decode("utf-8", "replace").lower()
+    rejection_markers = ("non-fast-forward", "fetch first", "[rejected]", "updates were rejected")
+    if not any(marker in rejection_output for marker in rejection_markers):
+        raise LifecycleTestError(
+            f"Stale sibling push failed without a verifiable non-fast-forward rejection "
+            f"(exit {stale_push.returncode}); output is withheld."
+        )
+    remote_listing = git(repo, "ls-remote", "origin", "refs/heads/temp",
+                         operation="verify_temp_after_stale_push").stdout.decode().splitlines()
+    if len(remote_listing) != 1 or not remote_listing[0].split():
+        raise LifecycleTestError("Could not verify the temp ref after the stale sibling push.")
+    remote_after_stale = remote_listing[0].split()[0]
     if remote_after_stale != winner:
         raise LifecycleTestError("The temp ref changed after rejecting the stale sibling update.")
 
