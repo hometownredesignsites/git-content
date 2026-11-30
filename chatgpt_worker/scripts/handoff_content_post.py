@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 import os
@@ -26,6 +27,8 @@ SLOT_BRANCHES = {1: "chatgpt-slot1", 2: "chatgpt-slot2", 3: "chatgpt-slot3"}
 SLOT_KEYS = {1: "forty", 2: "landed", 3: "story"}
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BATCH_RE = re.compile(r"[0-9]+-[0-9]+")
+PRIVATE_REMOTE = "https://github.com/hometownredesignsites/git-content-private.git"
+CONTENT_POST_REMOTE = "https://github.com/hometownredesignsites/content-post.git"
 
 
 def utc_now() -> datetime:
@@ -55,12 +58,80 @@ def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     return result
 
 
+def configure_github_credentials() -> None:
+    """Pass repo-scoped Actions tokens to nested Git commands without storing them."""
+    tokens = (
+        (PRIVATE_REMOTE, os.environ.get("PRIVATE_RESULTS_TOKEN", "")),
+        (CONTENT_POST_REMOTE, os.environ.get("CONTENT_POST_DISPATCH_TOKEN", "")),
+    )
+    if not any(token for _remote, token in tokens):
+        return  # Local/manual runs may use the user's configured Git credential helper.
+    if any(not token for _remote, token in tokens):
+        raise GitStoreError("Required private repository credentials are unavailable.")
+    try:
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError as error:
+        raise GitStoreError("Git credential configuration is invalid.") from error
+    for offset, (remote, token) in enumerate(tokens):
+        index = count + offset
+        authorization = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        os.environ[f"GIT_CONFIG_KEY_{index}"] = f"http.{remote}.extraheader"
+        os.environ[f"GIT_CONFIG_VALUE_{index}"] = f"AUTHORIZATION: basic {authorization}"
+    os.environ["GIT_CONFIG_COUNT"] = str(count + len(tokens))
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+
+
+def git_bytes(repo: Path, *args: str) -> bytes:
+    try:
+        result = subprocess.run(["git", *args], cwd=repo, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, check=False, timeout=120)
+    except subprocess.TimeoutExpired as error:
+        raise GitStoreError("A content-post readback exceeded its time limit.") from error
+    if result.returncode:
+        raise GitStoreError("A content-post readback failed; command output is withheld.")
+    return result.stdout
+
+
 def read_json(path: Path) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def slot_metadata(slot: int, *, slug: str, company: str, website: str,
+                  batch_id: str, queued_at: str, job_id: str,
+                  artifact_commit: str, filename: str) -> dict:
+    return {
+        "schema_version": 1,
+        "company": company,
+        "website": website,
+        "site_slug": slug,
+        "slot": slot,
+        "branch": SLOT_BRANCHES[slot],
+        "batch_id": batch_id,
+        "source_run": job_id,
+        "source_commit": artifact_commit,
+        "source_candidate": filename,
+        "queued_at_utc": queued_at,
+    }
+
+
+def verify_slot_snapshot(repo: Path, slot: int, *, slug: str, batch_id: str,
+                         html: bytes, metadata: dict) -> None:
+    """Independently fetch the remote branch and verify its immutable snapshot."""
+    branch = SLOT_BRANCHES[slot]
+    git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    base = f"sites/{slug}/queue/{batch_id}"
+    saved_html = git_bytes(repo, "show", f"refs/remotes/origin/{branch}:{base}/index.html")
+    saved_metadata_bytes = git_bytes(repo, "show", f"refs/remotes/origin/{branch}:{base}/metadata.json")
+    try:
+        saved_metadata = json.loads(saved_metadata_bytes)
+    except json.JSONDecodeError as error:
+        raise QueueConflict(f"Slot {slot} metadata readback is invalid.") from error
+    if saved_html != html or saved_metadata != metadata:
+        raise QueueConflict(f"Slot {slot} remote snapshot failed exact readback verification.")
 
 
 def stage_exact_html(repo: Path, path: Path) -> None:
@@ -126,19 +197,9 @@ def stage_slot(repo: Path, remote_url: str, slot: int, *, slug: str, company: st
                website: str, batch_id: str, queued_at: str, job_id: str,
                artifact_commit: str, filename: str, html: bytes, retries: int = 5) -> None:
     branch = SLOT_BRANCHES[slot]
-    metadata = {
-        "schema_version": 1,
-        "company": company,
-        "website": website,
-        "site_slug": slug,
-        "slot": slot,
-        "branch": branch,
-        "batch_id": batch_id,
-        "source_run": job_id,
-        "source_commit": artifact_commit,
-        "source_candidate": filename,
-        "queued_at_utc": queued_at,
-    }
+    metadata = slot_metadata(slot, slug=slug, company=company, website=website,
+                             batch_id=batch_id, queued_at=queued_at, job_id=job_id,
+                             artifact_commit=artifact_commit, filename=filename)
     metadata_text = json.dumps(metadata, indent=2, ensure_ascii=False) + "\n"
     site_rel = Path("sites") / slug
     queue_rel = site_rel / "queue" / batch_id
@@ -154,6 +215,8 @@ def stage_slot(repo: Path, remote_url: str, slot: int, *, slug: str, company: st
                 raise QueueConflict(f"Immutable slot {slot} snapshot is incomplete; refusing to replace it.")
             if queue_html.read_bytes() != html or read_json(queue_metadata) != metadata:
                 raise QueueConflict(f"Immutable slot {slot} snapshot conflicts with this handoff batch.")
+            verify_slot_snapshot(repo, slot, slug=slug, batch_id=batch_id,
+                                 html=html, metadata=metadata)
             return
 
         draft_html = draft / "index.html"
@@ -190,12 +253,16 @@ def stage_slot(repo: Path, remote_url: str, slot: int, *, slug: str, company: st
             stage_exact_html(repo, html_path)
         git(repo, "add", "--", *metadata_paths)
         if git(repo, "diff", "--cached", "--quiet", check=False).returncode == 0:
+            verify_slot_snapshot(repo, slot, slug=slug, batch_id=batch_id,
+                                 html=html, metadata=metadata)
             return
         git(repo, "-c", "user.name=ChatGPT Worker Publisher", "-c",
             "user.email=chatgpt-worker-publisher@users.noreply.github.com",
             "commit", "--quiet", "-m", f"content-post: stage slot {slot} batch {batch_id}")
         pushed = git(repo, "push", "origin", f"HEAD:refs/heads/{branch}", check=False)
         if pushed.returncode == 0:
+            verify_slot_snapshot(repo, slot, slug=slug, batch_id=batch_id,
+                                 html=html, metadata=metadata)
             return
         remote = git(repo, "ls-remote", "origin", f"refs/heads/{branch}", check=False)
         if remote.returncode:
@@ -243,37 +310,52 @@ def stage_all(remote_url: str, job: dict, artifacts: dict[str, bytes], batch_id:
                        artifact_commit=artifact_commit, filename=filename, html=html)
 
 
+def handoff_one(store: GitJobStore, job_id: str, content_post_remote: str) -> dict:
+    job, artifacts = store.read_completed_artifacts(job_id)
+    batch_id = job.get("handoff", {}).get("content_post_batch_id") or batch_id_for(job)
+    reserved = store.reserve_content_post_handoff(job_id, batch_id, utc_now())
+    queued_at = reserved.get("handoff", {}).get("reserved_at_utc")
+    if not queued_at:
+        raise QueueConflict("Reserved handoff has no stable queue timestamp.")
+    stage_all(content_post_remote, job, artifacts, batch_id, queued_at)
+    finished = store.mark_content_post_handed_off(job_id, batch_id, utc_now())
+    return {
+        "status": finished.get("handoff", {}).get("status"),
+        "job_id": job_id,
+        "content_post_batch_id": batch_id,
+        "slots_staged": 3,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--private-remote", default=os.environ.get(
-        "GIT_CONTENT_PRIVATE_REMOTE", "https://github.com/hometownredesignsites/git-content-private.git"
-    ))
+    parser.add_argument("--private-remote", default=os.environ.get("GIT_CONTENT_PRIVATE_REMOTE", PRIVATE_REMOTE))
     parser.add_argument("--private-branch", default="chatgpt-worker")
-    parser.add_argument("--content-post-remote", default=os.environ.get(
-        "CONTENT_POST_REMOTE", "https://github.com/hometownredesignsites/content-post.git"
-    ))
-    parser.add_argument("--job-id", required=True)
+    parser.add_argument("--content-post-remote", default=os.environ.get("CONTENT_POST_REMOTE", CONTENT_POST_REMOTE))
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--job-id")
+    target.add_argument("--all-pending", action="store_true",
+                        help="handoff every completed PASS job with a pending content-post handoff")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        configure_github_credentials()
         store = GitJobStore(args.private_remote, args.private_branch)
-        job, artifacts = store.read_completed_artifacts(args.job_id)
-        batch_id = job.get("handoff", {}).get("content_post_batch_id") or batch_id_for(job)
-        reserved = store.reserve_content_post_handoff(args.job_id, batch_id, utc_now())
-        queued_at = reserved.get("handoff", {}).get("reserved_at_utc")
-        if not queued_at:
-            raise QueueConflict("Reserved handoff has no stable queue timestamp.")
-        stage_all(args.content_post_remote, job, artifacts, batch_id, queued_at)
-        finished = store.mark_content_post_handed_off(args.job_id, batch_id, utc_now())
-        print(json.dumps({
-            "status": finished.get("handoff", {}).get("status"),
-            "job_id": args.job_id,
-            "content_post_batch_id": batch_id,
-            "slots_staged": 3,
-        }, sort_keys=True))
+        if args.all_pending:
+            pending = [job for job in store.list_jobs()
+                       if job.get("status") == "completed"
+                       and isinstance(job.get("result"), dict)
+                       and job["result"].get("qa_status") == "PASS"
+                       and job.get("handoff", {}).get("status") == "pending"]
+            outcomes = [handoff_one(store, str(job["job_id"]), args.content_post_remote)
+                        for job in pending]
+            print(json.dumps({"status": "complete", "processed": len(outcomes),
+                              "jobs": outcomes}, sort_keys=True))
+        else:
+            print(json.dumps(handoff_one(store, args.job_id, args.content_post_remote), sort_keys=True))
         return 0
     except (GitStoreError, QueueConflict, ValueError, TypeError, KeyError, OSError) as error:
         print(f"Content-post handoff failed: {error}", file=sys.stderr)

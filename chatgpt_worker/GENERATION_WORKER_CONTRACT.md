@@ -147,16 +147,24 @@ screenshots in public logs or the public repository.
 
 ## Existing content-post handoff
 
-After publication completes, hand off the candidates to the three private
-`content-post` slot branches using the GitHub integration or a separately
-available Git-backed adapter. The current
-`chatgpt_worker/scripts/handoff_content_post.py` uses local Git subprocesses;
-it cannot be assumed to work in a scheduled runner that exposes only the
-GitHub integration. Reserve one stable numeric-numeric batch ID in the private
-job before writing slots, preserve the established paths and metadata, and
-verify all three immutable queue snapshots before marking the generation job
-`handed_off`. This handoff does not write the content-post ledger, assign a
-worker, or change the existing orchestrator or repair workflow. For
-downstream compatibility, `site_slug` is derived from the website host by the
-same rule used by the legacy publisher; it is not copied from the private
-results folder's `result_slug`.
+After a generation job reaches `completed` with `qa_status: PASS`, the public
+`git-content` workflow `.github/workflows/content-post-slot-orchestrator.yml`
+scans pending handoffs on its existing hourly schedule and runs
+`chatgpt_worker/scripts/handoff_content_post.py --all-pending`. Do not require
+the ChatGPT Scheduled task or its GitHub connector to clone repositories or
+write slot branches. Keep this workflow in the public `git-content` repository
+to use public-repository Actions; do not add workflows to `git-content-private`
+or `content-post`.
+
+The public Actions runner uses `PRIVATE_RESULTS_TOKEN` to read and update
+`git-content-private:chatgpt-worker` and `CONTENT_POST_DISPATCH_TOKEN` to update
+the three private slot branches. The handoff must reserve one stable
+numeric-numeric batch ID in the generation job before writing slots, preserve
+the established paths and metadata, and independently fetch and verify the
+exact bytes and metadata for all three immutable queue snapshots before
+marking the generation job `handed_off`. A partial failure remains pending and
+is safe to retry. This handoff does not write the content-post ledger, assign a
+worker, or change the existing orchestrator or repair workflow. For downstream
+compatibility, `site_slug` is derived from the website host by the same rule
+used by the legacy publisher; it is not copied from the private results
+folder's `result_slug`.

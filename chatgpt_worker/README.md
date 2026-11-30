@@ -48,7 +48,7 @@ heartbeat updates.
 
 Completion verifies exact candidate byte counts and SHA-256 values before recording the result. Candidate HTML is stored under the private `chatgpt-worker` results path; full QA evidence is staged on the single existing private `temp` branch with a seven-day manifest. Reuse `temp` for every run; do not create per-run or test branches. After reading back private evidence, the worker updates only `signal.json` on the public `git-content:worker-evidence-ready` branch with a fresh random nonce. The non-force push starts a scan of `temp` and verifies manifests against current live claims. The worker waits for the matching `verify-<job-id>-epoch-<claim-epoch>` job before completing. No repository-dispatch operation is required, and no candidate/evidence content goes on the public signal branch. A weekly public workflow prunes expired temp entries by rebuilding only that branch's reachable history. GitHub may retain unreachable Git objects after a rewrite. The production scheduled worker uses its GitHub integration for fenced writes and must not publish customer evidence as a public Actions artifact. The local `scripts/publish_result.py` predates this split-storage contract and must not be used for production publication.
 
-After completion, the local `scripts/handoff_content_post.py` adapter can reserve a stable numeric-numeric content-post batch ID and stage the three snapshots on private slot branches. If the scheduled task cannot run local Git, a GitHub-integration handoff must preserve the same paths, metadata, immutable snapshots, and idempotent retry behavior before marking the job `handed_off`. Neither handoff path writes `content-post/main` or its ledger; the existing hourly orchestrator discovers the complete snapshots and updates the ledger.
+After completion, the public `git-content` workflow `.github/workflows/content-post-slot-orchestrator.yml` runs `scripts/handoff_content_post.py --all-pending` on its existing hourly schedule. The public Actions runner uses `PRIVATE_RESULTS_TOKEN` to read and update the private generation queue and `CONTENT_POST_DISPATCH_TOKEN` to write the three private slot branches. The handoff reserves one stable numeric-numeric batch ID before any slot write, stages immutable snapshots, fetches each remote branch for exact-byte and metadata readback, and marks the job `handed_off` only after all three checks pass. A failed partial handoff remains pending and is retried idempotently on a later hourly run. Keep this workflow in public `git-content`; do not add GitHub Actions workflows to either private repository. Neither the handoff nor the existing orchestrator writes `content-post/main` or its ledger; the orchestrator continues to discover complete snapshots and update the ledger.
 
 For local/manual Git environments only:
 
@@ -57,13 +57,13 @@ python chatgpt_worker/scripts/publish_result.py --job-id JOB_UUID --claim-epoch 
 python chatgpt_worker/scripts/handoff_content_post.py --job-id JOB_UUID
 ```
 
-The content-post `site_slug` uses the existing host-based rule from the previous publisher, while the private result path uses the queue's `result_slug`.
+The content-post `site_slug` uses the existing host-based rule from the previous publisher, while the private result path uses the queue's `result_slug`. The manual handoff command uses the local Git credential helper; the public Action supplies repository-scoped tokens through process environment and does not write tokens into repository config.
 
 ## Generator handoff and safe simulation
 
 [`GENERATION_WORKER_CONTRACT.md`](GENERATION_WORKER_CONTRACT.md) maps a claimed private job to the `website-poc-generator` skill and defines the exact deliverable and QA record expected by queue completion. A simulation uses the private simulation schema, a reachable non-customer business URL, and a local-only output directory. It must not reconcile or claim the production queue, dispatch the legacy Action, write candidate files to either repository, or modify `content-post`. Require `native_qa_status: PASS` and verify the three final file digests before considering the generator simulation successful.
 
-The simulation checks skill execution and QA only. It does not validate a Git-backed production artifact push, private content-post handoff, or the High-site poller.
+The simulation checks skill execution and QA only. It does not validate production artifact publication or the High-site poller. Content-post staging is handled separately by the public hourly Actions workflow described above.
 
 ## High-site intake poller
 
@@ -76,3 +76,5 @@ Run the local tests with:
 ```sh
 python -m unittest discover -s chatgpt_worker/tests -v
 ```
+
+The public-only workflow [`.github/workflows/test-worker-claim-lifecycle.yml`](../.github/workflows/test-worker-claim-lifecycle.yml) can be run manually from the `chatgpt-worker` branch. It stores a synthetic lifecycle package on the existing private `temp` branch, verifies its seven-day manifest and exact readback, and attempts a stale sibling update. It does not touch production queue records, candidate results, or slot branches, and it creates no branches.
