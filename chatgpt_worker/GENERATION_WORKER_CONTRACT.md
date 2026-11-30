@@ -71,10 +71,19 @@ current assignment. Do not claim a different job. The initial claim has a
 60-minute active lease. While working, update
 `current-todo/heartbeat.json` at least every 15 minutes with those values and a
 fresh UTC timestamp. A public GitHub Action validates the pulse and renews the
-lease using a fenced update. A stale or rejected heartbeat means stop work. If
-the worker context is lost, an operator may use `queue_manager.py release-claim`
-after confirming the worker has stopped; otherwise let the lease expire. The
-dispatcher then issues a new, higher epoch, fencing off the old attempt.
+lease using a fenced update. A stale heartbeat file is not itself a rejection:
+after the prior process is confirmed stopped, a fresh pulse may resume the same
+assignment only while the live assignment and job still match the exact job,
+epoch, and worker IDs, the claim lease is unexpired, and the prior attempt
+confirms that it published no candidates, evidence, or signal. Use a fresh
+local run directory, write the matching heartbeat mailbox, and continue only
+under that existing claim. The Action, not the worker, applies the fenced lease
+update. Stop if the assignment changed, the lease expired, a competing worker
+may still be active, or the heartbeat is rejected/superseded. If the worker
+context is lost and those same-claim recovery conditions are not met, an
+operator may use `queue_manager.py release-claim` after confirming the worker
+has stopped; otherwise let the lease expire. The dispatcher then issues a new,
+higher epoch, fencing off the old attempt.
 
 The skill writes one run-specific output directory. Pass the exact claim values,
 source row, and output directory into the skill; do not edit candidate HTML
