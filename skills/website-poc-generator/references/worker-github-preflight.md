@@ -8,7 +8,10 @@ assignment or job record directly.
 
 ## Lease renewal
 
-At startup and at least every 15 minutes while working, write
+Each worker account checks the shared inbox once daily at its staggered time.
+The assignment has a 36-hour pickup lease to wait for an available worker. The
+first accepted heartbeat changes it to a renewable 60-minute active lease. At
+startup and at least every 15 minutes while working, write
 `private_automation/queue/generation/current-todo/heartbeat.json` with:
 
 - `schema_version: 1`

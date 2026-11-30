@@ -13,7 +13,8 @@ from typing import Any
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 
-LEASE = timedelta(minutes=60)
+PICKUP_LEASE = timedelta(hours=36)
+ACTIVE_LEASE = timedelta(minutes=60)
 JOB_NAMESPACE = "https://github.com/hometownredesignsites/git-content-private/chatgpt-worker/"
 FINAL_FILES = {
     "forty": "candidate-forty.html",
@@ -135,7 +136,9 @@ def claim(job: dict[str, Any], worker_id: str, now: datetime) -> dict[str, Any]:
         "worker_id": worker_id,
         "claimed_at_utc": stamp,
         "heartbeat_at_utc": stamp,
-        "lease_expires_at_utc": timestamp(now + LEASE),
+        # Allow a staggered daily worker run to pick up this assignment. Its
+        # first accepted heartbeat switches to the shorter active lease.
+        "lease_expires_at_utc": timestamp(now + PICKUP_LEASE),
     }
     result.setdefault("attempts", []).append({
         "attempt": len(result.get("attempts", [])) + 1,
@@ -172,7 +175,7 @@ def heartbeat(job: dict[str, Any], worker_id: str, now: datetime, epoch: int) ->
     _assert_current_claim(job, worker_id, now, epoch)
     result = deepcopy(job)
     result["claim"]["heartbeat_at_utc"] = timestamp(now)
-    result["claim"]["lease_expires_at_utc"] = timestamp(now + LEASE)
+    result["claim"]["lease_expires_at_utc"] = timestamp(now + ACTIVE_LEASE)
     result["updated_at_utc"] = timestamp(now)
     if result["status"] == "claimed":
         result["status"] = "generating"

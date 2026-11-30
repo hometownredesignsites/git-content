@@ -11,16 +11,22 @@ the generation queue remains the source of truth. One active assignment is
 allowed globally, and the customer key prevents a completed customer from
 being queued again under a duplicate job.
 
-Create one hourly ChatGPT Scheduled task in the worker account to check that
-private assignment and process it when `status` is `assigned`. The worker must
-write a fresh `current-todo/heartbeat.json` at least every 15 minutes during
-work. The public `.github/workflows/generation-lease-heartbeat.yml` consumes
-fresh pulses and renews the claim only when job ID, epoch, worker ID, and lease
-all match. The verifier Action owns remote byte verification, queue completion,
-and advancing the assignment; the worker does not inspect Action runs or mark
-the job completed itself. Eligible paid ChatGPT plans support hourly Scheduled
-tasks; check the worker account's availability and task limits before enabling
-it.
+Each worker account runs one daily ChatGPT Scheduled task at its assigned,
+staggered time. The array of accounts checks the same private assignment inbox;
+the first worker to start writes the matching heartbeat, and other invocations
+stand down while that pulse is fresh. A dispatched assignment has a 36-hour
+pickup lease so it can wait for a worker's next daily slot. The first accepted
+heartbeat changes it to a renewable 60-minute active lease. The worker writes
+`current-todo/heartbeat.json` at least every 15 minutes while working. The
+public `.github/workflows/generation-lease-heartbeat.yml` consumes fresh pulses
+and renews the claim only when job ID, epoch, worker ID, and lease all match.
+The verifier Action owns remote byte verification, queue completion, and
+advancing the assignment; the worker does not inspect Action runs or mark the
+job completed itself. Use a different daily time for each account so the worker
+array is staggered across the day.
+
+Use [`STAGGERED_DAILY_WORKER_TASK.md`](STAGGERED_DAILY_WORKER_TASK.md) as the
+task body for each account, scheduling each account at its own daily time.
 
 This branch contains the queue state implementation and the worker-to-skill handoff contract. The private production job contract is in `git-content-private:chatgpt-worker` at `private_automation/queue/generation/schemas/job.schema.json`. The test-only input contract is in `private_automation/queue/generation/simulation/job.schema.json` and is not imported by queue reconciliation.
 
@@ -38,7 +44,7 @@ The command is dry-run by default. Add `--apply` to write new per-job JSON recor
 
 ## State transitions
 
-`queue.py` provides idempotent import, claim, heartbeat, expiry/requeue, and completion functions. A 60-minute lease can be renewed while active. Expiry preserves the job and attempt history, clears the old claim, and allows a new claim with a higher `claim_epoch`. New claims contain no token material. Completion requires a `PASS` record for exactly the three named candidates with byte counts and SHA-256 values.
+`queue.py` provides idempotent import, claim, heartbeat, expiry/requeue, and completion functions. A dispatched claim starts with a 36-hour pickup lease; its first accepted heartbeat changes it to a renewable 60-minute active lease. Expiry preserves the job and attempt history, clears the old claim, and allows a new claim with a higher `claim_epoch`. New claims contain no token material. Completion requires a `PASS` record for exactly the three named candidates with byte counts and SHA-256 values.
 
 `git_store.py` adds the local Git-backed persistence adapter. Each update uses a fresh clone of the private branch, changes only the target job record, and pushes a fast-forward commit. Git rejects a stale competing push; the store rereads the newest branch and recomputes the transition with bounded retries. A rejected push with no remote-head change is treated as an operational error. This implementation supports local operation and tests; the production ChatGPT scheduled worker must use its GitHub integration with equivalent conflict detection and claim fencing, not assume a local Git credential helper is available.
 
