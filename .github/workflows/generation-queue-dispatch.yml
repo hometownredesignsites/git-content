@@ -1,0 +1,56 @@
+name: Dispatch one generation job to current-todo
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generation-queue-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the worker default branch
+        if: github.ref_name != 'chatgpt-worker'
+        run: |
+          echo "Run this workflow on the chatgpt-worker default branch."
+          exit 1
+
+      - name: Check out the queue coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: chatgpt-worker
+          persist-credentials: false
+
+      - name: Check out the private queue
+        uses: actions/checkout@v4
+        with:
+          repository: hometownredesignsites/git-content-private
+          ref: chatgpt-worker
+          path: private-worker
+          token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
+          fetch-depth: 0
+
+      - name: Recover expired leases and assign at most one job
+        env:
+          WORKER_ID: github-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth_header="$(git -C private-worker config --local --get http.https://github.com/.extraheader)"
+          if [[ -z "$auth_header" ]]; then
+            echo "Private queue checkout did not provide Git credentials."
+            exit 1
+          fi
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="$auth_header"
+          unset auth_header
+          python chatgpt_worker/scripts/queue_manager.py recover-expired
+          python chatgpt_worker/scripts/queue_manager.py claim-next --worker-id "$WORKER_ID"

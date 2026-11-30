@@ -57,64 +57,47 @@ prove the GitHub poller or the future production artifact push.
 
 ## Production result publication
 
-The production ChatGPT scheduled worker publishes with its GitHub integration,
-not the local Git-clone publisher CLI. Before claiming, confirm the integration
-can read and write `git-content-private:chatgpt-worker`, read files back from
-that branch, and make conflict-checked branch updates. Confirm the skill output
-directory remains accessible to the worker after QA. Do not acquire a lease if
-these prerequisites are unavailable.
+The hourly GitHub dispatcher claims one job and writes the private
+`current-todo/assignment.json` inbox. The ChatGPT scheduled worker reads that
+assignment and processes only its job; it does not poll or claim the queue.
+Candidate generation remains in the ChatGPT session. The worker must have
+permission to upload files to private results, private `temp`, and the public
+nonce-only signal branch.
 
-Use the returned `job_id`, `claim_epoch`, and `worker_id` only in the current
-scheduled invocation. The private job record is the durable claim state; no
-token or local checkpoint is used. Treat `worker_id` as an audit label, not a
-credential. Start lease heartbeats before invoking the skill and renew at least
-every 15 minutes through a fenced update using the GitHub integration. Each
-heartbeat must re-read the latest job and confirm the same worker ID and epoch
-and an unexpired lease; write with the latest file/branch version so a
-concurrent update is detected. Do not keep working after a heartbeat conflict
-or expired lease. If the container or claim response is lost, do not recover
-an old claim from Git. Let the lease expire; the next invocation must recover
-the expired claim and claim a new epoch. The epoch fences writes from stale
-invocations.
+Use the exact `job_id`, `claim_epoch`, and `worker_id` in the current assignment.
+Do not claim a different job. While working, update
+`current-todo/heartbeat.json` at least every 15 minutes with those values and a
+fresh UTC timestamp. A public GitHub Action validates the pulse and renews the
+lease using a fenced update. A stale or rejected heartbeat means stop work. If
+the worker context is lost, let the lease expire so the dispatcher can issue a
+new, higher epoch.
 
-The skill writes one run-specific output directory. Pass the exact
-`job_id`, integer `claim_epoch`, source row, and output directory into the
-skill; do not rebuild or edit candidate HTML after QA. The skill must write
-the exact `job_id` and `claim_epoch` into `evidence/native-qa.json`. Publish
-only if `native_qa_status` is `PASS`, the source host matches the claimed job,
-and all candidate digests match the saved bytes. The report must contain three
-candidate records identified as Forty, Landed, and Story, with
-`finished_checks: true`, passing static checks, empty static error and failure
-lists, desktop/tablet/mobile viewport results, and the required exact-byte,
-browser-interaction, and rendered-credit check names. See the skill's
-publisher-compatible evidence contract for the exact JSON shape.
+The skill writes one run-specific output directory. Pass the exact claim values,
+source row, and output directory into the skill; do not edit candidate HTML
+after QA. Publish only when `native_qa_status` is `PASS`, the source host matches
+the assigned job, and the candidate digests match the saved bytes.
 
-Using the GitHub integration, re-read the latest job immediately before
-publishing and verify its status, worker ID, epoch, and unexpired lease. Write
-only the three HTML files under
+Write the three HTML files under
 `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` on the private
-`chatgpt-worker` branch. Write the complete evidence tree, including
-`evidence/native-qa.json`, to the private `temp` branch under
-`evidence/<job-id>/epoch-<claim-epoch>/`. Include a `manifest.json` with
-schema version 1, exact job ID and epoch, `created_at_utc`, `expires_at_utc`
-exactly seven days later, and each evidence file's relative path, byte count,
-and SHA-256. Read every candidate and evidence file back from its respective
-branch and verify exact bytes and hashes. After reading back evidence, update only `signal.json` on the public `git-content:worker-evidence-ready` branch with a fresh random nonce. Commit that marker using the observed branch head as parent and a non-force ref update. Include no job, worker, or business data and no candidate/evidence files. The push starts the public verifier, which scans `temp` and creates one job per manifest matching a current unexpired claim. Wait for `verify-<job-id>-epoch-<claim-epoch>` to pass and confirm it checked the same manifest digest. Do not use `repository_dispatch` or put candidate/evidence content on a public branch.
-After the matching workflow job passes, conditionally update the job JSON with the candidate
-digests, QA evidence digest, and temp-branch manifest metadata, using the latest
-job-file or branch version so concurrent claim changes fail closed. Prefer one
-multi-file update against the expected branch head. If the integration only
-supports per-file commits, use the epoch-specific paths, make each write
-idempotent, and update the job record last. On a conflict, re-read the latest
-branch and retry only if the same claim is still current. Never force-push,
-mark the job completed after a partial upload, or replace a result from another
-epoch. A weekly public `git-content` Action prunes expired entries by rewriting
-only the isolated private `temp` branch to a fresh snapshot. This removes
-expired evidence from reachable branch history; GitHub may retain unreachable
-objects until its own garbage collection. The existing `publish_result.py`
-remains a local Git publisher/validator and is not the production scheduled-runner
-write path.
+`chatgpt-worker` branch. Write the complete evidence tree to the private `temp`
+branch under `evidence/<job-id>/epoch-<claim-epoch>/`, with a manifest expiring
+exactly seven days after creation and byte counts and SHA-256 values for every
+evidence file. After upload succeeds, update only `signal.json` on the public
+`worker-evidence-ready` branch with a fresh random nonce. Include no customer,
+job, worker, candidate, or evidence data in that public commit.
 
+After the upload and nonce push succeed, the worker's part is complete. It does
+not wait for, inspect, or interpret later GitHub Action runs. The public
+verifier Action checks the current claim, manifest expiry, evidence bytes,
+native QA report, and all three candidate bytes. It then completes the job and
+marks the `current-todo` assignment complete using a fenced update. The hourly
+dispatcher replaces completed assignments with the next eligible customer.
+Verification failures never mark a job completed. Never publish PARTIAL, FAIL,
+or BLOCKED output.
+
+The weekly public `git-content` Action prunes expired entries from the existing
+private `temp` branch. The existing `publish_result.py` remains a local Git
+publisher/validator and is not the production scheduled-runner write path.
 The persisted result record is built from exact bytes:
 
 ```json

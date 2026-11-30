@@ -14,9 +14,21 @@ from typing import Any, Callable
 from uuid import UUID
 
 from chatgpt_worker.queue import (
-    FINAL_FILES, QueueConflict, assert_current_claim, complete, expire_claim, mark_handed_off,
-    reconcile_sources, reserve_handoff,
+    FINAL_FILES, QueueConflict, assert_current_claim, claim as claim_job, complete,
+    expire_claim, heartbeat as heartbeat_job, mark_handed_off, parse_time,
+    reconcile_sources, reserve_handoff, timestamp,
 )
+
+
+CURRENT_TODO = PurePosixPath("private_automation/queue/generation/current-todo/assignment.json")
+HEARTBEAT_SIGNAL = PurePosixPath("private_automation/queue/generation/current-todo/heartbeat.json")
+
+
+def _customer_key(job: dict[str, Any]) -> str:
+    row = job.get("row") if isinstance(job.get("row"), dict) else {}
+    label = row.get("business") or row.get("company") or row.get("website") or job.get("result_slug", "")
+    normalized = re.sub(r"[^a-z0-9]+", "-", str(label).casefold()).strip("-")
+    return normalized or str(job.get("result_slug", ""))
 
 
 class GitStoreError(RuntimeError):
@@ -166,11 +178,169 @@ class GitJobStore:
                 if validate is not None:
                     validate(checkout, current, updated)
                 path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                if self._push(checkout, base, [relative], f"generation queue: update job {job_id}"):
+                changed_paths = [relative]
+                assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
+                if assignment_path.is_file():
+                    try:
+                        assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError) as error:
+                        raise GitStoreError("The current-todo assignment is invalid.") from error
+                    if (isinstance(assignment, dict) and assignment.get("job_id") == job_id
+                            and assignment.get("claim_epoch") == current.get("claim_epoch")):
+                        if updated.get("status") == "completed":
+                            assignment["status"] = "completed"
+                            assignment["completed_at_utc"] = updated.get("updated_at_utc")
+                            assignment["lease_expires_at_utc"] = None
+                        elif updated.get("claim") is None:
+                            assignment["status"] = "lease_expired" if updated.get("status") == "queued" else updated.get("status")
+                            assignment["lease_expires_at_utc"] = None
+                        else:
+                            assignment["status"] = "assigned"
+                            assignment["lease_expires_at_utc"] = updated["claim"].get("lease_expires_at_utc")
+                            assignment["heartbeat_at_utc"] = updated["claim"].get("heartbeat_at_utc")
+                        assignment["job"] = updated
+                        assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                        changed_paths.append(CURRENT_TODO)
+                if self._push(checkout, base, changed_paths, f"generation queue: update job {job_id}"):
                     return updated
                 last_error = "Private queue branch advanced concurrently."
             # The temporary checkout is removed before retrying from a fresh remote snapshot.
         raise GitStoreError(f"Private queue update did not converge after {self.retries} attempts. {last_error}")
+
+    def dispatch_next(self, worker_id: str, now: datetime | None = None) -> dict[str, Any]:
+        """Atomically claim one customer and publish its current-todo assignment."""
+        if not worker_id.strip():
+            raise ValueError("worker_id is required")
+        now = now or datetime.now(timezone.utc)
+        last_error = ""
+        jobs_dir = PurePosixPath("private_automation/queue/generation/jobs")
+        for _ in range(self.retries):
+            with tempfile.TemporaryDirectory(prefix="chatgpt-worker-dispatch-") as temp:
+                checkout = self._clone(Path(temp), "repo")
+                base = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
+                assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
+                if assignment_path.exists():
+                    try:
+                        assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError) as error:
+                        raise GitStoreError("The current-todo assignment is invalid; refusing to dispatch.") from error
+                    if not isinstance(assignment, dict):
+                        raise GitStoreError("The current-todo assignment must be an object.")
+                    if assignment.get("status") == "assigned" and assignment.get("lease_expires_at_utc"):
+                        if parse_time(assignment["lease_expires_at_utc"]) > now:
+                            return {"status": "busy", "job_id": assignment.get("job_id"),
+                                    "claim_epoch": assignment.get("claim_epoch"),
+                                    "lease_expires_at_utc": assignment.get("lease_expires_at_utc")}
+
+                directory = checkout.joinpath(*jobs_dir.parts)
+                jobs: list[dict[str, Any]] = []
+                if directory.exists():
+                    for path in sorted(directory.glob("*.json")):
+                        try:
+                            job = json.loads(path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError) as error:
+                            raise GitStoreError("A generation queue record is invalid; refusing to dispatch.") from error
+                        if not isinstance(job, dict) or job.get("job_id") != path.stem:
+                            raise GitStoreError("A generation job does not match its record path.")
+                        jobs.append(job)
+
+                active = [job for job in jobs if job.get("status") in {"claimed", "generating", "validating"}
+                          and job.get("claim") and parse_time(job["claim"]["lease_expires_at_utc"]) > now]
+                if active:
+                    return {"status": "busy", "job_id": active[0].get("job_id"),
+                            "claim_epoch": active[0].get("claim_epoch"),
+                            "lease_expires_at_utc": active[0]["claim"]["lease_expires_at_utc"]}
+
+                processed_customers = {_customer_key(job) for job in jobs
+                                       if job.get("status") in {"claimed", "generating", "validating", "completed"}}
+                candidates = [job for job in jobs if job.get("status") == "queued"
+                              and job.get("result") is None
+                              and _customer_key(job) not in processed_customers]
+                candidates.sort(key=lambda job: (job.get("created_at_utc", ""), job.get("job_id", "")))
+                if not candidates:
+                    return {"status": "empty", "queued": sum(job.get("status") == "queued" for job in jobs)}
+
+                selected = candidates[0]
+                claimed = claim_job(selected, worker_id, now)
+                job_path = jobs_dir / f"{claimed['job_id']}.json"
+                checkout.joinpath(*job_path.parts).write_text(
+                    json.dumps(claimed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                assignment = {
+                    "schema_version": 1,
+                    "status": "assigned",
+                    "job_id": claimed["job_id"],
+                    "claim_epoch": claimed["claim_epoch"],
+                    "worker_id": worker_id,
+                    "customer_key": _customer_key(claimed),
+                    "assigned_at_utc": claimed["claim"]["claimed_at_utc"],
+                    "heartbeat_at_utc": claimed["claim"]["heartbeat_at_utc"],
+                    "lease_expires_at_utc": claimed["claim"]["lease_expires_at_utc"],
+                    "job": claimed,
+                }
+                assignment_path.parent.mkdir(parents=True, exist_ok=True)
+                assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                heartbeat_path = checkout.joinpath(*HEARTBEAT_SIGNAL.parts)
+                changed_paths = [job_path, CURRENT_TODO]
+                if heartbeat_path.is_file():
+                    heartbeat_path.unlink()
+                    changed_paths.append(HEARTBEAT_SIGNAL)
+                if self._push(checkout, base, changed_paths,
+                              f"generation queue: assign {claimed['job_id']} epoch {claimed['claim_epoch']}"):
+                    return {"status": "assigned", "assignment": assignment}
+                last_error = "Private queue advanced concurrently; assignment was recomputed from the latest head."
+        raise GitStoreError(f"Queue dispatch did not converge after {self.retries} attempts. {last_error}")
+
+    def heartbeat_job(self, job_id: str, worker_id: str, epoch: int,
+                      now: datetime | None = None) -> dict[str, Any]:
+        return self.update_job(job_id, lambda current: heartbeat_job(current, worker_id,
+                             now or datetime.now(timezone.utc), epoch))
+
+    def apply_heartbeat_signal(self, now: datetime | None = None) -> dict[str, Any]:
+        """Apply a worker pulse only when it matches the live fenced assignment."""
+        now = now or datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory(prefix="chatgpt-worker-heartbeat-read-") as temp:
+            checkout = self._clone(Path(temp), "repo")
+            try:
+                signal = json.loads(checkout.joinpath(*HEARTBEAT_SIGNAL.parts).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return {"status": "no_signal"}
+            except (OSError, json.JSONDecodeError) as error:
+                raise GitStoreError("The current-todo heartbeat signal is invalid.") from error
+        if not isinstance(signal, dict) or signal.get("schema_version") != 1:
+            raise GitStoreError("The current-todo heartbeat signal has an unsupported schema.")
+        job_id = signal.get("job_id")
+        worker_id = signal.get("worker_id")
+        epoch = signal.get("claim_epoch")
+        pulse = signal.get("heartbeat_at_utc")
+        if not isinstance(job_id, str) or not isinstance(worker_id, str) or isinstance(epoch, bool) or not isinstance(epoch, int):
+            raise GitStoreError("The current-todo heartbeat signal is missing its claim identity.")
+        if not isinstance(pulse, str):
+            raise GitStoreError("The current-todo heartbeat signal is missing its timestamp.")
+        pulse_time = parse_time(pulse)
+        if (pulse_time - now).total_seconds() > 60 or (now - pulse_time).total_seconds() > 1200:
+            return {"status": "stale_signal", "job_id": job_id, "claim_epoch": epoch}
+
+        renewed = False
+
+        def apply(current: dict[str, Any]) -> dict[str, Any]:
+            nonlocal renewed
+            claim = current.get("claim") or {}
+            if current.get("job_id") != job_id or current.get("claim_epoch") != epoch or claim.get("worker_id") != worker_id:
+                raise QueueConflict("Heartbeat signal does not match the current job claim.")
+            last = parse_time(claim.get("heartbeat_at_utc"))
+            if pulse_time <= last:
+                return current
+            renewed = True
+            return heartbeat_job(current, worker_id, now, epoch)
+
+        try:
+            updated = self.update_job(job_id, apply)
+        except QueueConflict:
+            return {"status": "superseded", "job_id": job_id, "claim_epoch": epoch}
+        if renewed:
+            return {"status": "renewed", "job_id": job_id, "claim_epoch": epoch,
+                    "lease_expires_at_utc": updated["claim"]["lease_expires_at_utc"]}
+        return {"status": "already_applied", "job_id": job_id, "claim_epoch": epoch}
 
     def list_jobs(self) -> list[dict[str, Any]]:
         folder = PurePosixPath("private_automation/queue/generation/jobs")
