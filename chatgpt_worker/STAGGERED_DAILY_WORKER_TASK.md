@@ -27,15 +27,16 @@ On every daily run:
    source row, result slug, and lease expiry. Never claim or select another
    customer. If the lease has expired or the assignment identity changes, stop
    without publishing.
-3. Read the heartbeat mailbox. If it has a fresh pulse for this same
-   assignment, another account or invocation may be active; do nothing. A
-   stale pulse is not, by itself, proof that the claim expired or was rejected.
-   For an ordinary scheduled invocation, do not replace a stale pulse unless
-   the previous worker is confirmed stopped. For a documented recovery after
-   the previous worker stopped, continue only when the live assignment and job
-   still match the same job ID, claim epoch, and worker ID, the claim lease is
-   unexpired, and the previous attempt confirms that it published no
-   candidates, evidence, or signal. Start a fresh local run, then write
+3. Read the heartbeat mailbox. For an ordinary scheduled invocation, a fresh
+   pulse for this assignment means another account or invocation may be active;
+   do nothing. For an explicitly authorized recovery after the prior process
+   stopped, its last pulse may still be fresh; that pulse does not prevent
+   recovery when the operator confirms the prior process is stopped and no
+   other worker is active. A stale pulse is not, by itself, proof that the
+   claim expired or was rejected. Continue recovery only when the live
+   assignment and job still match the same job ID, claim epoch, and worker ID,
+   the claim lease is unexpired, and the previous attempt confirms that it
+   published no candidates, evidence, or signal. Start a fresh local run, then write
    `private_automation/queue/generation/current-todo/heartbeat.json` with
    schema version 1, those exact claim identifiers, and a fresh UTC timestamp
    before generation and at least every 15 minutes while working. This fresh
