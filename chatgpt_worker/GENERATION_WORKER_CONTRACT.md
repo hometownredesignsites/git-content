@@ -93,8 +93,9 @@ After the upload and nonce push succeed, the worker's part is complete. It does
 not wait for, inspect, or interpret later GitHub Action runs. The public
 verifier Action checks the current claim, manifest expiry, evidence bytes,
 native QA report, and all three candidate bytes. It then completes the job and
-marks the `current-todo` assignment complete using a fenced update. The hourly
-dispatcher replaces completed assignments with the next eligible customer.
+marks the `current-todo` assignment complete using a fenced update. Successful
+verification immediately triggers the dispatcher to offer the next eligible
+customer; its hourly schedule remains the recovery/backstop.
 Verification failures never mark a job completed. Never publish PARTIAL, FAIL,
 or BLOCKED output.
 

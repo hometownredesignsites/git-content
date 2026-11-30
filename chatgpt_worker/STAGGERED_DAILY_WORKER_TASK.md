@@ -9,10 +9,12 @@ chat so it can use the installed `website-poc-generator` skill and connected
 GitHub app.
 
 The public dispatcher checks the queue hourly and publishes at most one active
-assignment to `current-todo`. Any worker account may pick it up. The first
-account to start wins by writing a fresh heartbeat; other accounts must stand
-down while that heartbeat is fresh. The assignment has a 36-hour pickup lease,
-then a 60-minute lease renewed by GitHub Actions after the worker starts.
+assignment to `current-todo`; successful verification also triggers it
+immediately to publish the next assignment. Any worker account may pick it up.
+The first account to start wins by writing a fresh heartbeat; other accounts
+must stand down while that heartbeat is fresh. The assignment has a 36-hour
+pickup lease, then a 60-minute lease renewed by GitHub Actions after the worker
+starts.
 
 ## Task instructions
 
@@ -53,8 +55,9 @@ On every daily run:
 7. Stop after the upload and signal operations succeed. Do not inspect Actions,
    read remote files back, mark the job completed, change the assignment,
    perform slot handoff, promote, or deploy. Public Actions verify the uploaded
-   bytes, complete the job, replace `current-todo` with the next customer, and
-   hand completed candidates to the existing content-post workflow.
+   bytes and complete the job. Successful verification triggers the dispatcher
+   to make the next eligible customer available in `current-todo`. The existing
+   content-post workflow handles slot handoff.
 
 If there is an assignment but any required upload operation is unavailable,
 report the exact failed operation and do not claim success. Never process more

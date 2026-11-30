@@ -2,7 +2,8 @@
 
 ## Automatic worker handoff
 
-The public `.github/workflows/generation-queue-dispatch.yml` runs hourly. It
+The public `.github/workflows/generation-queue-dispatch.yml` runs hourly as a
+recovery/backstop and immediately after a successful evidence-verifier run. It
 recovers expired leases, then atomically claims at most one eligible customer
 and writes the assignment to the private
 `private_automation/queue/generation/current-todo/assignment.json` inbox. This
@@ -20,10 +21,11 @@ heartbeat changes it to a renewable 60-minute active lease. The worker writes
 `current-todo/heartbeat.json` at least every 15 minutes while working. The
 public `.github/workflows/generation-lease-heartbeat.yml` consumes fresh pulses
 and renews the claim only when job ID, epoch, worker ID, and lease all match.
-The verifier Action owns remote byte verification, queue completion, and
-advancing the assignment; the worker does not inspect Action runs or mark the
-job completed itself. Use a different daily time for each account so the worker
-array is staggered across the day.
+The verifier Action owns remote byte verification and queue completion; after
+successful completion it triggers the dispatcher to assign the next eligible
+customer. The worker does not inspect Action runs or mark the job completed
+itself. Use a different daily time for each account so the worker array is
+staggered across the day.
 
 Use [`STAGGERED_DAILY_WORKER_TASK.md`](STAGGERED_DAILY_WORKER_TASK.md) as the
 task body for each account, scheduling each account at its own daily time.
