@@ -58,7 +58,7 @@ On every daily run:
    reread the assignment and mailbox; stop if a competing fresh pulse exists.
 4. Before invoking the skill, if this persistent worker task chat lacks a
    passing preflight for the current GitHub integration, run the synthetic
-   binary upload/readback check in
+   binary upload-identity check in
    `skills/website-poc-generator/references/worker-github-preflight.md`. Use a
    64 KiB synthetic binary payload. A new chat without a passing result, a new
    account, or changed GitHub integration must run its own check. If that check

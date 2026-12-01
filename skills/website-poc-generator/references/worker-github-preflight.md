@@ -29,28 +29,36 @@ start a duplicate run.
 For production work, establish the upload route before source research or
 candidate generation. A passing check must use the same ChatGPT worker account
 and connected GitHub operations that will publish the job. It must prove that
-the operation accepts `encoding: base64`, can advance an existing ref with
-`force: false`, and can read back the created blob as the original bytes. Merely
-seeing a tool in its inventory or successfully uploading text is not proof of
-binary transfer.
+the operation accepts `encoding: base64`, returns the Git blob SHA computed
+from the exact local bytes, and can advance an existing ref with `force: false`.
+Merely seeing a tool in its inventory or successfully uploading text is not
+proof of binary transfer.
 
 If this persistent worker task chat has no passing result for the current
-integration, run a synthetic binary round trip on the existing private `temp`
-branch before production generation. A fresh chat without the result, a new
-account, or a GitHub integration/tool change requires a new probe. Use a fresh
-synthetic UUID and epoch 1 under
+integration, run a synthetic binary upload-identity probe on the existing
+private `temp` branch before production generation. A fresh chat without the
+result, a new account, or a GitHub integration/tool change requires a new
+probe. Use a fresh synthetic UUID and epoch 1 under
 `evidence/<synthetic-uuid>/epoch-1/`, include a valid seven-day manifest, and
 use a deterministic 64 KiB payload containing NUL and non-UTF-8 values. Build
 the blob from bytes generated in the current runtime, encode those exact bytes
-as base64, commit with a non-force update, read the payload back through the
-same integration, and compare exact bytes, length, and SHA-256. This is a
-transport smoke test, not a production verifier run. Do not touch production
-results or queue records, create branches, or update the public signal. Remove
-the probe from the current `temp` tree with another non-force commit after
-readback when the interface supports deletion; if not, leave its valid
-seven-day manifest for the existing weekly purge. If the probe cannot be
-committed or read back exactly, do not begin source research or generation. Do
-not treat a failed or interrupted probe as PASS.
+as base64, and compute its expected Git blob ID as SHA-1 of
+`b"blob " + decimal_byte_length + b"\0" + raw_bytes`. Require the GitHub
+`create_blob` response SHA to match. Commit that blob and a valid seven-day
+manifest to the existing `temp` ref using `force: false`; verify the updated
+ref and tree entry point to the same blob SHA and byte size. This proves the
+exact payload is present even if a helper's raw-byte fetch incorrectly decodes
+it as UTF-8. If the API returns JSON with base64 `content`, decoding and
+comparing those bytes is an additional check. A `UnicodeDecodeError` from a
+raw-byte fetch is a readback limitation, not a failed base64 write, when the
+returned blob SHA, tree entry, and ref update all match. This is a transport
+smoke test, not a production verifier run. Do not touch production results or
+queue records, create branches, or update the public signal. Remove the probe
+from the current `temp` tree with another non-force commit after identity
+verification when the interface supports deletion; if not, leave its valid
+seven-day manifest for the existing weekly purge. If blob identity or the ref
+update cannot be confirmed, do not begin source research or generation. Do not
+treat a failed or interrupted probe as PASS.
 
 Keep the successful result in this persistent worker task chat. The probe
 establishes support only up to the tested payload size. Before creating
@@ -95,11 +103,13 @@ complete candidates and verified evidence with no signal means send the signal.
 Never overwrite a complete candidate set or send a second signal when the
 first signal's outcome is uncertain.
 
-For an ordinary successful commit, the GitHub verifier owns remote content
-verification. Read back exact bytes during the synthetic capability probe and
-when recovering an interrupted/uncertain publication; do not require a second
-remote readback after every successful production upload. Never send the
-signal when either private commit is absent or its status is uncertain.
+For an ordinary successful commit, the GitHub verifier owns remote SHA-256
+content verification. Compare each returned Git blob SHA with the Git blob ID
+computed locally from that file's exact bytes, and confirm the committed tree
+contains those blob IDs. Use raw-byte or base64 readback during recovery when
+the integration supports it; do not treat a UTF-8 decoding error as evidence
+that the stored blob differs. Never send the signal when either private commit
+is absent, its blob IDs do not match, or its status is uncertain.
 
 If upload or signal write fails, report the specific failed operation. Do not
 report completion. Do not stop merely because downstream Action results are not
