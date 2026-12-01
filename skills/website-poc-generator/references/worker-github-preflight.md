@@ -26,8 +26,8 @@ start a duplicate run.
 
 ## Publication capability preflight
 
-For production work, establish the upload route before source research or
-candidate generation. Use the connected GitHub integration as the publisher.
+For production work, check the upload route early. Use the connected GitHub
+integration as the publisher.
 For Git Data API writes, read a file created in the local runtime as raw bytes,
 base64-encode it in the runtime, and pass that value directly in the GitHub
 integration's `create_blob` tool call with `encoding: base64`. Do not display
@@ -39,7 +39,8 @@ tools or successfully uploading text is not proof of this binary route.
 
 If this persistent worker task chat has no passing result for the current
 integration, run a synthetic binary upload-identity probe on the existing
-private `temp` branch before production generation. A fresh chat without the
+private `temp` branch before production publication, ideally before generation.
+A fresh chat without the
 result, a new account, or a GitHub integration/tool change requires a new
 probe. Create the synthetic payload as a local file, base64-encode its exact
 bytes in the runtime, and pass that value directly in the GitHub integration
@@ -63,17 +64,25 @@ smoke test, not a production verifier run. Do not touch production results or
 queue records, create branches, or update the public signal. Remove the probe
 from the current `temp` tree with another non-force commit after identity
 verification when the interface supports deletion; if not, leave its valid
-seven-day manifest for the existing weekly purge. If blob identity or the ref
-update cannot be confirmed, do not begin source research or generation. Do not
-treat a failed or interrupted probe as PASS.
+seven-day manifest for the existing weekly purge. If the probe fails, inspect
+the tool error and request schema, correct the call, retry up to three times
+for a recoverable error, and try other GitHub write operations exposed by the
+same integration if available. Do not repeat an unchanged call. A failed probe
+gates publication but does not invalidate a live assignment or require
+abandoning local work: continue source research, generation, and QA, save the
+exact outputs and checkpoint, and return to publication recovery.
 
 Keep the successful result in this persistent worker task chat. The probe
 establishes support only for the tested GitHub integration route and payload
-size. Before production, compare each file's encoded request size with the
-tested or documented tool limit. If the integration rejects a file, report its
-path and exact failure; do not switch to conversational text transport or
-assume that the local GitHub integration can read files without passing their
-encoded content in the tool call. Never use UTF-8 text transport as a fallback.
+size. Before production writes, compare each file's encoded request size with
+the tested or documented tool limit. If a call fails, inspect the error and
+tool schema, correct the request, retry up to three times for a recoverable
+error, and try other file-write operations exposed by the same GitHub
+integration if available. Do not repeat an unchanged call, switch to
+conversational text transport, or abandon local work. If all supported write
+calls fail, preserve the exact package and checkpoint, keep the nonce withheld,
+and report the specific unresolved operation. Never use UTF-8 text transport
+as a fallback.
 
 ## Publish and signal
 
@@ -118,6 +127,10 @@ the integration supports it; do not treat a UTF-8 decoding error as evidence
 that the stored blob differs. Never send the signal when either private commit
 is absent, its blob IDs do not match, or its status is uncertain.
 
-If upload or signal write fails, report the specific failed operation. Do not
-report completion. Do not stop merely because downstream Action results are not
-yet visible to the worker.
+If an upload or signal write fails, inspect the error, correct and retry the
+operation up to three times when recoverable, and reconcile uncertain outcomes
+by rereading the affected branch and tree before another write. For a
+non-fast-forward rejection, rebuild against the latest observed head. Preserve
+confirmed commits and resume only the missing stage. Report completion only
+after both private commits and the nonce write are confirmed. Do not stop
+merely because downstream Action results are not yet visible to the worker.

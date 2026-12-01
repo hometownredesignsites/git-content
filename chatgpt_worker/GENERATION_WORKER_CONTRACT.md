@@ -125,11 +125,16 @@ payload in user-facing chat. Prove that this operation commits to the existing
 `temp` ref without force and that the expected Git blob SHA appears in the
 create response, tree entry, and updated ref. A raw binary fetch that fails on
 UTF-8 decoding does not fail this check if the blob ID, tree entry, and ref all
-match. The public verifier checks artifact SHA-256 values. If the integration
-rejects the encoded content or cannot accept a payload within its tested
-limits, stop before source research/generation and report the exact file and
-failure. Do not switch to text transport, split payloads to bypass a request
-limit, or assume that the skill creates an unavailable integration operation.
+match. The public verifier checks artifact SHA-256 values. If a call fails,
+inspect the error and tool schema, correct the request, retry up to three times
+when the failure is recoverable, and try another file-write operation exposed
+by the same GitHub integration if available. Do not repeat an unchanged call,
+switch to text transport, or split payloads to bypass a request limit. A failed
+probe gates publication but does not require abandoning a valid assignment:
+continue local source research, generation, and QA, preserve the exact files
+and checkpoint, and resume publication recovery. Report the concrete
+unresolved operation only after the available GitHub write paths have been
+tried.
 
 Use the connected GitHub integration's Git Data API for exact-byte artifact
 publication. For every candidate, evidence file, manifest, and signal file,
@@ -147,8 +152,12 @@ against the observed head of its existing branch, then advance that existing
 ref with `force: false`. On a
 non-fast-forward conflict, reread the branch head and rebuild the tree/commit;
 never force-push or create a branch. If the GitHub integration rejects a file
-or cannot pass it to the write operation, report the path and exact failure;
-do not signal.
+or cannot pass it to the write operation, inspect the error, correct and retry
+up to three times when recoverable, and try another write operation exposed by
+the same integration if available. Reconcile uncertain ref outcomes by reading
+the current ref and tree before retrying. If every supported route fails,
+preserve the exact package and checkpoint, report the path and unresolved
+operation, and withhold the signal.
 
 After the upload and nonce push succeed, the worker's part is complete. It does
 not wait for, inspect, or interpret later GitHub Action runs. The public

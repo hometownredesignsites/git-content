@@ -85,9 +85,12 @@ On every daily run:
    `create_blob` with `encoding: base64`. Compute byte counts, SHA-256 values,
    and Git blob IDs from the raw local bytes; confirm the returned blob IDs,
    committed tree, and non-forced ref update. Do not display payloads in
-   user-facing chat or use UTF-8 text writes. If the GitHub integration rejects
-   an encoded payload, report the exact file and error; do not substitute
-   another transport.
+   user-facing chat or use UTF-8 text writes. If a call fails, inspect the
+   error, correct the request, retry up to three times when recoverable, and
+   try another file-write operation exposed by the same GitHub integration if
+   available. Do not repeat an unchanged call or substitute text transport. If
+   publication is still blocked, preserve the exact files and checkpoint, keep
+   the nonce withheld, and continue safe local recovery.
    In the manifest, use repository-root-relative paths beginning with
    `evidence/<job-id>/epoch-<claim-epoch>/`; do not use paths relative only to
    the evidence directory, and do not list `manifest.json` inside its own file
