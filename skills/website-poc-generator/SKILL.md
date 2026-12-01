@@ -112,6 +112,10 @@ those same bytes as base64, and call `create_blob` with `encoding: base64` for
 every artifact file, including HTML, JSON, Markdown, screenshots, the manifest,
 and the nonce signal. Do not send these payloads through UTF-8 text-file writes
 or the default UTF-8 blob mode; the integration may normalize trailing newlines.
+In `manifest.json`, every `files[].path` must be repository-root-relative and
+start with `evidence/<job-id>/epoch-<claim-epoch>/`; do not use paths relative
+only to the evidence directory. Do not include `manifest.json` in its own file
+list.
 Build trees and commits on the existing branches and update refs with
 `force: false`. If a ref update conflicts, reread that branch and rebuild the
 commit on its latest head; never force-push or create a branch. If any payload
