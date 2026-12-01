@@ -1,11 +1,13 @@
 name: Queue High sites for ChatGPT workers
 
 on:
+  schedule:
+    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
       max_sites:
         description: Maximum eligible sites to queue (use 1 for the first run)
-        required: true
+        required: false
         default: "1"
         type: string
 
@@ -52,7 +54,7 @@ jobs:
 
       - name: Queue eligible High sites privately
         env:
-          MAX_SITES: ${{ inputs.max_sites }}
+          MAX_SITES: ${{ inputs.max_sites || '1' }}
         run: >-
           python chatgpt_worker/scripts/poll_high_sites.py
           --candidate-csv lead-operations/scores/HIGH_MEDIUM_CANDIDATES.csv
