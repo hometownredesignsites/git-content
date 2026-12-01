@@ -117,11 +117,15 @@ job, worker, candidate, or evidence data in that public commit.
 
 Before first production generation in a persistent worker task chat, and after
 an integration change, follow the skill's worker GitHub preflight. A fresh chat
-without a passing result must run it. The check must prove base64 blob creation
-and exact binary readback through the same connected operations on the existing
-`temp` branch. If the capability or request-size check fails, stop before
-source research/generation and report the concrete transfer limit. Do not use
-text transport or split oversized payloads through chat.
+without a passing result must run it. The check must prove base64 blob creation,
+match GitHub's returned blob SHA to the Git blob ID computed from the exact
+local bytes, and advance the existing `temp` ref without force. A raw binary
+fetch that fails on UTF-8 decoding does not fail this check if the blob ID,
+tree entry, and ref all match. The public verifier checks the artifact
+SHA-256 values. If the base64 write, blob identity, ref update, or request-size
+check fails, stop before source research/generation and report the concrete
+transfer limit. Do not use text transport or split oversized payloads through
+chat.
 
 Use the connected GitHub Git Data API for exact-byte artifact publication.
 For every candidate, evidence file, manifest, and signal file, compute byte
