@@ -99,9 +99,9 @@ The simulation checks skill execution and QA only. It does not validate producti
 
 ## High-site intake poller
 
-The manual-only workflow [`.github/workflows/chatgpt-worker-high-poll.yml`](../.github/workflows/chatgpt-worker-high-poll.yml) reads completed High leads from the lead-operations `git-chatgpt` branch and applies the confidence, delivery-ready exception, score-ordering, and worker-queue duplicate rules. Existing legacy previews and candidate runs do not affect eligibility: this queue represents the initial candidate-generation phase. It checks the `chatgpt-worker` source and generation queues for duplicates, then writes source job records only to `git-content-private:chatgpt-worker`.
+The workflow [`.github/workflows/chatgpt-worker-high-poll.yml`](../.github/workflows/chatgpt-worker-high-poll.yml) runs hourly at minute 7 UTC and can also be started manually. Each scheduled poll queues at most one completed High lead from the lead-operations `git-chatgpt` branch, then applies the confidence, delivery-ready exception, score-ordering, and worker-queue duplicate rules. Existing legacy previews and candidate runs do not affect eligibility: this queue represents the initial candidate-generation phase. It checks the `chatgpt-worker` source and generation queues for duplicates, then writes source job records only to `git-content-private:chatgpt-worker`.
 
-The default-branch registration workflow checks out this branch's poller code and runs it with `max_sites=1` for an initial controlled intake. The poller workflow then calls the Git-backed `reconcile-intake` operation, so a successful run leaves the new job immediately claimable in the generation queue. If intake persisted but reconciliation failed, rerunning safely reconciles the source record without creating another job. The workflow has no schedule and does not invoke the legacy candidate generator.
+The poller calls the Git-backed `reconcile-intake` operation, so a successful run leaves the new job claimable in the generation queue. The generation dispatcher runs at minute 23 UTC, after the poller, and assigns at most one active customer. If intake persisted but reconciliation failed, rerunning safely reconciles the source record without creating another job. This workflow does not invoke the legacy candidate generator.
 
 Run the local tests with:
 
