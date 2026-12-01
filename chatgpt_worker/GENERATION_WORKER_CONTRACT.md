@@ -104,7 +104,11 @@ Write the three HTML files under
 `chatgpt-worker` branch. Write the complete evidence tree to the private `temp`
 branch under `evidence/<job-id>/epoch-<claim-epoch>/`, with a manifest expiring
 exactly seven days after creation and byte counts and SHA-256 values for every
-evidence file. After upload succeeds, update only `signal.json` on the public
+evidence file. Every manifest `files[].path` must be repository-root-relative
+and start with `evidence/<job-id>/epoch-<claim-epoch>/` (for example,
+`evidence/<job-id>/epoch-<claim-epoch>/native-qa.json`), not relative only to
+the evidence directory. List payload files only; do not list `manifest.json`
+inside its own file array. After upload succeeds, update only `signal.json` on the public
 `worker-evidence-ready` branch with a fresh random nonce. Include no customer,
 job, worker, candidate, or evidence data in that public commit.
 

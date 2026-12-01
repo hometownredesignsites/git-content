@@ -70,6 +70,10 @@ On every daily run:
    `evidence/<job-id>/epoch-<claim-epoch>/`. Use Git Data API blobs with
    `encoding: base64` for every artifact file, including HTML and text evidence;
    compute byte counts and SHA-256 values from the raw bytes before encoding.
+   In the manifest, use repository-root-relative paths beginning with
+   `evidence/<job-id>/epoch-<claim-epoch>/`; do not use paths relative only to
+   the evidence directory, and do not list `manifest.json` inside its own file
+   list.
    Do not use UTF-8 text writes for these files. Commit to the existing branch
    with `force: false`; on conflict reread its head and rebuild the commit.
 6. After both uploads report success, update only `signal.json` on the existing
