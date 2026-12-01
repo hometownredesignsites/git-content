@@ -35,8 +35,14 @@ On every daily run:
    other worker is active. A stale pulse is not, by itself, proof that the
    claim expired or was rejected. Continue recovery only when the live
    assignment and job still match the same job ID, claim epoch, and worker ID,
-   the claim lease is unexpired, and the previous attempt confirms that it
-   published no candidates, evidence, or signal. Start a fresh local run, then write
+   the claim lease is unexpired, and no other worker is active. Recovery may
+   continue after candidate-only publication if all three expected HTML files
+   exist at the exact assigned result path, the job has no result, and no
+   evidence manifest or signal exists. Fetch, rehash, and rerun QA against the
+   exact existing bytes; never overwrite or republish them. Stop for operator
+   reconciliation if the candidate set is incomplete/ambiguous, evidence or a
+   signal already exists, or the job has a result. If the existing candidate
+   set is unavailable, start a fresh local run under the same assignment. Then write
    `private_automation/queue/generation/current-todo/heartbeat.json` with
    schema version 1, those exact claim identifiers, and a fresh UTC timestamp
    before generation and at least every 15 minutes while working. This fresh
@@ -47,15 +53,19 @@ On every daily run:
    another worker may still be active, or the pulse is rejected/superseded,
    stop without publishing. If creating or updating the pulse conflicts,
    reread the assignment and mailbox; stop if a competing fresh pulse exists.
-4. Invoke `$website-poc-generator` using the assigned company and website. Save
-   the three candidates and full QA evidence locally. If the skill is not
-   installed in this ChatGPT account, read and follow
+4. For a normal assignment, invoke `$website-poc-generator` using the assigned
+   company and website. For a candidate-only recovery, do not regenerate
+   existing candidates: fetch the three exact files from the assigned results
+   path, rehash them, rerun QA against those bytes, and create the missing
+   evidence/screenshots locally. If the skill is not installed in this
+   ChatGPT account, read and follow
    `skills/website-poc-generator/SKILL.md` from the public
    `git-content:chatgpt-worker` branch. Publish only if all three candidates
    pass native QA.
 5. Upload the three candidate HTML files to the assigned private
-   `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` path. Upload full
-   QA evidence plus a manifest expiring exactly seven days later to the
+   `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` path only when
+   they are not already present. For candidate-only recovery, preserve the
+   existing files unchanged. Upload full QA evidence plus a manifest expiring exactly seven days later to the
    existing `git-content-private:temp` branch under
    `evidence/<job-id>/epoch-<claim-epoch>/`.
 6. After both uploads report success, update only `signal.json` on the existing
