@@ -35,14 +35,17 @@ On every daily run:
    other worker is active. A stale pulse is not, by itself, proof that the
    claim expired or was rejected. Continue recovery only when the live
    assignment and job still match the same job ID, claim epoch, and worker ID,
-   the claim lease is unexpired, and no other worker is active. Recovery may
-   continue after candidate-only publication if all three expected HTML files
-   exist at the exact assigned result path, the job has no result, and no
-   evidence manifest or signal exists. Fetch, rehash, and rerun QA against the
-   exact existing bytes; never overwrite or republish them. Stop for operator
-   reconciliation if the candidate set is incomplete/ambiguous, evidence or a
-   signal already exists, or the job has a result. If the existing candidate
-   set is unavailable, start a fresh local run under the same assignment. Then write
+   the claim lease is unexpired, and no other worker is active. Inspect remote
+   candidate, evidence, and signal state before resuming. If all three expected
+   HTML files exist at the exact assigned result path, fetch, rehash, and rerun
+   QA against those exact bytes; never overwrite or republish them. If the
+   complete candidate set exists without evidence or signal, publish only the
+   missing evidence. If candidates and a complete, matching evidence package
+   exist without a signal, send only the missing signal. Stop for operator
+   reconciliation if candidate/evidence bytes are partial or mismatched, the
+   signal outcome is uncertain, or the job already has a result. If no reusable
+   remote candidate set exists, use verified local/attached artifacts or start
+   a fresh local run under the same assignment. Then write
    `private_automation/queue/generation/current-todo/heartbeat.json` with
    schema version 1, those exact claim identifiers, and a fresh UTC timestamp
    before generation and at least every 15 minutes while working. This fresh
@@ -53,7 +56,15 @@ On every daily run:
    another worker may still be active, or the pulse is rejected/superseded,
    stop without publishing. If creating or updating the pulse conflicts,
    reread the assignment and mailbox; stop if a competing fresh pulse exists.
-4. For a normal assignment, invoke `$website-poc-generator` using the assigned
+4. Before invoking the skill, if this persistent worker task chat lacks a
+   passing preflight for the current GitHub integration, run the synthetic
+   binary upload/readback check in
+   `skills/website-poc-generator/references/worker-github-preflight.md`. Use a
+   64 KiB synthetic binary payload. A new chat without a passing result, a new
+   account, or changed GitHub integration must run its own check. If that check
+   fails, do not spend the production assignment on generation; report the
+   exact transfer blocker.
+   For a normal assignment, invoke `$website-poc-generator` using the assigned
    company and website. For a candidate-only recovery, do not regenerate
    existing candidates: fetch the three exact files from the assigned results
    path, rehash them, rerun QA against those bytes, and create the missing
@@ -62,10 +73,11 @@ On every daily run:
    `skills/website-poc-generator/SKILL.md` from the public
    `git-content:chatgpt-worker` branch. Publish only if all three candidates
    pass native QA.
-5. Upload the three candidate HTML files to the assigned private
+5. Upload the three candidate HTML files first to the assigned private
    `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` path only when
    they are not already present. For candidate-only recovery, preserve the
-   existing files unchanged. Upload full QA evidence plus a manifest expiring exactly seven days later to the
+   existing files unchanged. Then upload full QA evidence plus a manifest
+   expiring exactly seven days after its recorded creation time to the
    existing `git-content-private:temp` branch under
    `evidence/<job-id>/epoch-<claim-epoch>/`. Use Git Data API blobs with
    `encoding: base64` for every artifact file, including HTML and text evidence;
@@ -76,13 +88,16 @@ On every daily run:
    list.
    Do not use UTF-8 text writes for these files. Commit to the existing branch
    with `force: false`; on conflict reread its head and rebuild the commit.
-6. After both uploads report success, update only `signal.json` on the existing
+   If the candidate commit succeeds but evidence upload fails, keep the
+   candidates, do not signal, and report the recoverable partial state. Do not
+   withhold candidate publication solely because evidence transfer later fails.
+6. After both private commits report success, update only `signal.json` on the existing
    public `worker-evidence-ready` branch with a new random nonce, also using a
    base64 Git Data blob. Include no business, job, or worker details and no
    candidate/evidence files in that public signal commit. Do not signal if any
    artifact payload exceeds the supported request size or an upload fails.
 7. Stop after the upload and signal operations succeed. Do not inspect Actions,
-   read remote files back, mark the job completed, change the assignment,
+   mark the job completed, change the assignment,
    perform slot handoff, promote, or deploy. Public Actions verify the uploaded
    bytes and complete the job. Successful verification triggers the dispatcher
    to make the next eligible customer available in `current-todo`. The existing

@@ -77,15 +77,18 @@ explicitly authorized recovery after the prior process is confirmed stopped, a
 fresh or stale pulse from that stopped attempt is not itself a rejection and
 does not block recovery. Resume the same assignment only while the live
 assignment and job still match the exact job, epoch, and worker IDs, the claim
-lease is unexpired, and no other worker is active. A candidate-only partial
-publication is recoverable when the exact three expected candidate files are
-present under the assigned result path, the job has no result, and no evidence
-manifest or signal was published. Fetch and rehash those files, rerun QA on
-their exact bytes, and treat them as immutable; publish only missing evidence
-and the signal. Do not overwrite or republish the candidates. If the set is
-incomplete/ambiguous, evidence or signal already exists, or a result exists,
-stop for operator reconciliation. Otherwise use a fresh local run directory
-and write the matching heartbeat mailbox under that existing claim.
+lease is unexpired, and no other worker is active. Inspect the current private
+candidate/evidence refs and public signal before resuming. A complete candidate
+set is immutable: fetch and rehash it, rerun QA on its exact bytes, and never
+overwrite it. If the candidates exist without a manifest or signal, publish
+only the missing evidence. If both private stages are complete and valid but
+there is no signal, publish only the missing signal. If nothing is published,
+resume from accessible verified local/attached artifacts or use a fresh local
+run under the same claim. Partial or mismatched candidate/evidence state, an
+uncertain signal write, or an existing result requires operator
+reconciliation. Do not regenerate a complete candidate set because a later
+publication stage failed. Write the matching heartbeat mailbox under that
+existing claim.
 The Action, not the worker, applies the fenced lease update. Stop if the
 assignment changed, the lease expired, another worker may still be active, or
 the heartbeat is rejected/superseded. If the worker context is lost and those
@@ -112,17 +115,30 @@ inside its own file array. After upload succeeds, update only `signal.json` on t
 `worker-evidence-ready` branch with a fresh random nonce. Include no customer,
 job, worker, candidate, or evidence data in that public commit.
 
+Before first production generation in a persistent worker task chat, and after
+an integration change, follow the skill's worker GitHub preflight. A fresh chat
+without a passing result must run it. The check must prove base64 blob creation
+and exact binary readback through the same connected operations on the existing
+`temp` branch. If the capability or request-size check fails, stop before
+source research/generation and report the concrete transfer limit. Do not use
+text transport or split oversized payloads through chat.
+
 Use the connected GitHub Git Data API for exact-byte artifact publication.
 For every candidate, evidence file, manifest, and signal file, compute byte
 counts and SHA-256 from the original raw bytes, base64-encode those same bytes,
 and create the blob with `encoding: base64` (including UTF-8 HTML, JSON, and
 Markdown). Do not use a UTF-8 text-file write or default UTF-8 blob encoding for
-these payloads because the integration may normalize final newlines. Create a
-tree and commit against the observed head of the existing branch, then advance
-that existing ref with `force: false`. On a non-fast-forward conflict, reread
-the branch head and rebuild the tree/commit; never force-push or create a
-branch. If a payload exceeds the tool's size limit, do not switch to UTF-8
-transport or send the signal; report the file and byte count.
+these payloads because the integration may normalize final newlines. Publish
+the three candidate files as one commit to the private results branch first;
+publish the full evidence package and manifest as one commit to the existing
+private `temp` branch second. If evidence publication fails after the candidate
+commit succeeds, retain the candidates and report the recoverable partial
+state. Do not send the public signal until both private commits succeed. Create
+each tree and commit against the observed head of its existing branch, then
+advance that existing ref with `force: false`. On a non-fast-forward conflict,
+reread the branch head and rebuild the tree/commit; never force-push or create
+a branch. If a payload exceeds the verified tool limit, do not switch to UTF-8
+transport or signal; report the file and byte count.
 
 After the upload and nonce push succeed, the worker's part is complete. It does
 not wait for, inspect, or interpret later GitHub Action runs. The public
