@@ -67,11 +67,16 @@ On every daily run:
    they are not already present. For candidate-only recovery, preserve the
    existing files unchanged. Upload full QA evidence plus a manifest expiring exactly seven days later to the
    existing `git-content-private:temp` branch under
-   `evidence/<job-id>/epoch-<claim-epoch>/`.
+   `evidence/<job-id>/epoch-<claim-epoch>/`. Use Git Data API blobs with
+   `encoding: base64` for every artifact file, including HTML and text evidence;
+   compute byte counts and SHA-256 values from the raw bytes before encoding.
+   Do not use UTF-8 text writes for these files. Commit to the existing branch
+   with `force: false`; on conflict reread its head and rebuild the commit.
 6. After both uploads report success, update only `signal.json` on the existing
-   public `worker-evidence-ready` branch with a new random nonce. Include no
-   business, job, or worker details and no candidate/evidence files in that
-   public signal commit.
+   public `worker-evidence-ready` branch with a new random nonce, also using a
+   base64 Git Data blob. Include no business, job, or worker details and no
+   candidate/evidence files in that public signal commit. Do not signal if any
+   artifact payload exceeds the supported request size or an upload fails.
 7. Stop after the upload and signal operations succeed. Do not inspect Actions,
    read remote files back, mark the job completed, change the assignment,
    perform slot handoff, promote, or deploy. Public Actions verify the uploaded
