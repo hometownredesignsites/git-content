@@ -77,9 +77,15 @@ explicitly authorized recovery after the prior process is confirmed stopped, a
 fresh or stale pulse from that stopped attempt is not itself a rejection and
 does not block recovery. Resume the same assignment only while the live
 assignment and job still match the exact job, epoch, and worker IDs, the claim
-lease is unexpired, no other worker is active, and the prior attempt confirms
-that it published no candidates, evidence, or signal. Use a fresh local run
-directory and write the matching heartbeat mailbox under that existing claim.
+lease is unexpired, and no other worker is active. A candidate-only partial
+publication is recoverable when the exact three expected candidate files are
+present under the assigned result path, the job has no result, and no evidence
+manifest or signal was published. Fetch and rehash those files, rerun QA on
+their exact bytes, and treat them as immutable; publish only missing evidence
+and the signal. Do not overwrite or republish the candidates. If the set is
+incomplete/ambiguous, evidence or signal already exists, or a result exists,
+stop for operator reconciliation. Otherwise use a fresh local run directory
+and write the matching heartbeat mailbox under that existing claim.
 The Action, not the worker, applies the fenced lease update. Stop if the
 assignment changed, the lease expired, another worker may still be active, or
 the heartbeat is rejected/superseded. If the worker context is lost and those
