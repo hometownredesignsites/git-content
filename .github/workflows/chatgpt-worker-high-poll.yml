@@ -54,7 +54,9 @@ jobs:
 
       - name: Queue eligible High sites privately
         env:
-          MAX_SITES: ${{ inputs.max_sites || '1' }}
+          # Scheduled polls fill the backlog; the dispatcher still assigns only
+          # one active customer globally. Manual runs remain conservative.
+          MAX_SITES: ${{ github.event_name == 'schedule' && '24' || inputs.max_sites || '1' }}
         run: >-
           python chatgpt_worker/scripts/poll_high_sites.py
           --candidate-csv lead-operations/scores/HIGH_MEDIUM_CANDIDATES.csv
