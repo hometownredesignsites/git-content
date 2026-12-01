@@ -117,32 +117,38 @@ job, worker, candidate, or evidence data in that public commit.
 
 Before first production generation in a persistent worker task chat, and after
 an integration change, follow the skill's worker GitHub preflight. A fresh chat
-without a passing result must run it. The check must prove base64 blob creation,
-match GitHub's returned blob SHA to the Git blob ID computed from the exact
-local bytes, and advance the existing `temp` ref without force. A raw binary
-fetch that fails on UTF-8 decoding does not fail this check if the blob ID,
-tree entry, and ref all match. The public verifier checks the artifact
-SHA-256 values. If the base64 write, blob identity, ref update, or request-size
-check fails, stop before source research/generation and report the concrete
-transfer limit. Do not use text transport or split oversized payloads through
-chat.
+without a passing result must run it. Use the connected GitHub integration as
+the publishing route. For Git Data API writes, read an exact local runtime file
+as bytes, base64-encode it in the runtime, and pass that value directly to the
+integration's `create_blob` call with `encoding: base64`; do not display the
+payload in user-facing chat. Prove that this operation commits to the existing
+`temp` ref without force and that the expected Git blob SHA appears in the
+create response, tree entry, and updated ref. A raw binary fetch that fails on
+UTF-8 decoding does not fail this check if the blob ID, tree entry, and ref all
+match. The public verifier checks artifact SHA-256 values. If the integration
+rejects the encoded content or cannot accept a payload within its tested
+limits, stop before source research/generation and report the exact file and
+failure. Do not switch to text transport, split payloads to bypass a request
+limit, or assume that the skill creates an unavailable integration operation.
 
-Use the connected GitHub Git Data API for exact-byte artifact publication.
-For every candidate, evidence file, manifest, and signal file, compute byte
-counts and SHA-256 from the original raw bytes, base64-encode those same bytes,
-and create the blob with `encoding: base64` (including UTF-8 HTML, JSON, and
-Markdown). Do not use a UTF-8 text-file write or default UTF-8 blob encoding for
-these payloads because the integration may normalize final newlines. Publish
-the three candidate files as one commit to the private results branch first;
-publish the full evidence package and manifest as one commit to the existing
-private `temp` branch second. If evidence publication fails after the candidate
-commit succeeds, retain the candidates and report the recoverable partial
-state. Do not send the public signal until both private commits succeed. Create
-each tree and commit against the observed head of its existing branch, then
-advance that existing ref with `force: false`. On a non-fast-forward conflict,
-reread the branch head and rebuild the tree/commit; never force-push or create
-a branch. If a payload exceeds the verified tool limit, do not switch to UTF-8
-transport or signal; report the file and byte count.
+Use the connected GitHub integration's Git Data API for exact-byte artifact
+publication. For every candidate, evidence file, manifest, and signal file,
+compute byte counts and SHA-256 from the original raw bytes, base64-encode those
+bytes in the runtime, and pass the result directly as the `create_blob` tool
+argument with `encoding: base64`. Do not display payloads in user-facing chat.
+Do not use UTF-8 text-file writes or default UTF-8 blob encoding because the
+integration may normalize final newlines. Publish the three candidate files
+as one commit to the private results branch first; publish the full evidence
+package and manifest as one commit to the existing private `temp` branch
+second. If evidence publication fails after the candidate commit succeeds,
+retain the candidates and report the recoverable partial state. Do not send the
+public signal until both private commits succeed. Create each tree and commit
+against the observed head of its existing branch, then advance that existing
+ref with `force: false`. On a
+non-fast-forward conflict, reread the branch head and rebuild the tree/commit;
+never force-push or create a branch. If the GitHub integration rejects a file
+or cannot pass it to the write operation, report the path and exact failure;
+do not signal.
 
 After the upload and nonce push succeed, the worker's part is complete. It does
 not wait for, inspect, or interpret later GitHub Action runs. The public
