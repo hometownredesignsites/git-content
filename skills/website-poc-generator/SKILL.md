@@ -26,7 +26,7 @@ Use the following compact sequence. Open linked references at the phase where th
 
 ### 0. Preflight and execution profile
 
-This skill targets an unattended ChatGPT session. Read [the runtime capability matrix](references/chatgpt-runtime-capability-matrix.md) and preflight Python, Chromium/Playwright, exact-byte rendering, writable downloadable output, and screenshots once before source research. In production queue mode, also complete the [worker GitHub publication preflight](references/worker-github-preflight.md) before source research or generation unless this same persistent worker task chat already contains a passing result for the unchanged GitHub integration. Verify that the worker can pass base64 payloads through the connected operations and complete the synthetic binary upload-identity probe on the existing `temp` branch. Match the GitHub returned blob SHA to the SHA computed from the exact local bytes and confirm a non-forced ref update. A raw fetch UnicodeDecodeError does not invalidate a matching blob SHA; the public verifier checks manifest SHA-256 values. A new chat without that record, a new account, or a changed integration must run the check. If the path is unavailable or its payload limit is too small, report the transfer blocker before spending the run on generation; never substitute lossy text transport. The first Python cell must only create the fresh output and evidence directories and verify a canary write/read/delete there, with directory setup and file operations inside `try/except OSError`. Do not run source research or generation unless the applicable preflight gates pass; report a failure in chat rather than writing into the denied path. Use Playwright's `async with` lifecycle and the active notebook loop correctly; see the runtime matrix. Perform only the in-session QA defined in [QA requirements](references/qa-requirements.md), using short, phase-specific Python cells written in this session. Validate the QA code before trusting its results: safely construct HTML strings, CSS, and JavaScript; make missing geometry explicit; stop dependent checks after a failed cell; for a harness assertion, inspect its returned values and traceback, repair the harness or fixture, then rerun every affected check against the exact saved candidate bytes; and distinguish harness errors from candidate check failures. Do not repeat deterministic failures without changing the harness or inputs. For transient Python/analysis-service errors, follow the bounded same-run recovery and checkpoint procedure in the runtime matrix; do not abandon a run solely because one tool invocation errored, and do not replay completed work. Do not fetch GitHub runner chunks, transfer repository scripts into Python Run, invoke workflow validators, or attempt the official 27-check suite. Test exact saved bytes at 1440×900 and 390×844; also measure contact layout at 768×900. Tie every result and screenshot to its SHA-256. When a contact form exists, capture and inspect focused desktop and mobile contact screenshots. If a completed Python/browser capability check establishes that QA capability is unavailable while storage is available, continue safe generation and report only dependent checks as BLOCKED; if the GitHub publication preflight fails, do not begin source research or generation. Do not repeatedly retry an executed failed preflight.
+This skill targets an unattended ChatGPT session. Read [the runtime capability matrix](references/chatgpt-runtime-capability-matrix.md) and preflight Python, Chromium/Playwright, exact-byte rendering, writable downloadable output, and screenshots once before source research. In production queue mode, also complete the [worker GitHub publication preflight](references/worker-github-preflight.md) before source research or generation unless this same persistent worker task chat already contains a passing result for the unchanged GitHub integration. Use the connected GitHub integration as the publishing route. For Git Data API publication, read each local file as raw bytes, base64-encode those bytes in the runtime, and pass the encoded value directly as the `content` argument of the GitHub integration's `create_blob` tool call with `encoding: base64`. This tool argument is the upload; do not print the payload in user-facing chat. Preflight must prove that this exact route creates the expected blob, commits it to an existing ref with `force: false`, and leaves the matching blob in the tree and updated ref. A raw fetch UnicodeDecodeError does not invalidate matching blob identity; the public verifier checks manifest SHA-256 values. A new chat without that result, a new account, or a changed integration must run the check. If the GitHub integration rejects the content argument or the runtime cannot supply the locally generated base64 value to the tool call, report that specific transfer blocker before source research or generation; do not invent another service or use lossy text transport. The first Python cell must only create the fresh output and evidence directories and verify a canary write/read/delete there, with directory setup and file operations inside `try/except OSError`. Do not run source research or generation unless the applicable preflight gates pass; report a failure in chat rather than writing into the denied path. Use Playwright's `async with` lifecycle and the active notebook loop correctly; see the runtime matrix. Perform only the in-session QA defined in [QA requirements](references/qa-requirements.md), using short, phase-specific Python cells written in this session. Validate the QA code before trusting its results: safely construct HTML strings, CSS, and JavaScript; make missing geometry explicit; stop dependent checks after a failed cell; for a harness assertion, inspect its returned values and traceback, repair the harness or fixture, then rerun every affected check against the exact saved candidate bytes; and distinguish harness errors from candidate check failures. Do not repeat deterministic failures without changing the harness or inputs. For transient Python/analysis-service errors, follow the bounded same-run recovery and checkpoint procedure in the runtime matrix; do not abandon a run solely because one tool invocation errored, and do not replay completed work. Do not fetch GitHub runner chunks, transfer repository scripts into Python Run, invoke workflow validators, or attempt the official 27-check suite. Test exact saved bytes at 1440×900 and 390×844; also measure contact layout at 768×900. Tie every result and screenshot to its SHA-256. When a contact form exists, capture and inspect focused desktop and mobile contact screenshots. If a completed Python/browser capability check establishes that QA capability is unavailable while storage is available, continue safe generation and report only dependent checks as BLOCKED; if the GitHub publication preflight fails, do not begin source research or generation. Do not repeatedly retry an executed failed preflight.
 
 For a queue-worker invocation, read the current assignment from the private `current-todo/assignment.json` path described in the [worker handoff reference](references/worker-github-preflight.md). Worker accounts check this shared inbox on staggered daily schedules; the dispatcher assigns at most one job, with a 36-hour pickup lease that becomes a renewable 60-minute active lease after the first heartbeat. The GitHub dispatcher owns queue selection, claim epochs, lease recovery, verification, completion, and slot handoff. The worker handles only its assigned customer, renews its lease by writing the current-todo heartbeat mailbox, generates and QA-checks the three candidates, uploads them to the assigned private results path and existing `temp` evidence branch, then updates the public nonce-only signal. Do not claim another job, inspect downstream Action runs, or update completion state.
 
@@ -100,25 +100,27 @@ least every 15 minutes with the exact job ID, claim epoch, worker ID, and curren
 UTC timestamp. A public GitHub Action consumes fresh, matching heartbeats and
 renews the lease. Stop if the assignment changes or the heartbeat is rejected.
 
-After all QA passes, publish the three HTML files first to the assigned private
+After all QA passes, use the connected GitHub integration's supported file
+write operations to publish the three HTML files first to the assigned private
 `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` path. Then publish the
 full evidence folder and its seven-day manifest as one commit to the existing
-private `temp` branch under `evidence/<job-id>/epoch-<claim-epoch>/`. If the
-candidate commit succeeds but evidence publication fails, keep the valid
-candidate-only state, do not send a signal, and report the exact failed
+private `temp` branch under `evidence/<job-id>/epoch-<claim-epoch>/`. For each
+file, read the exact local bytes, compute byte count, SHA-256, and Git blob ID,
+base64-encode those bytes in the runtime, and pass that value directly as the
+GitHub integration's `create_blob` content argument with `encoding: base64`.
+Do not display the base64 in user-facing chat. Before any production ref update,
+compare each encoded request size with the limit proven by preflight. Never use
+UTF-8 text writes or default UTF-8 blob mode for artifacts, because the
+integration may normalize trailing newlines. Confirm the returned blob ID,
+committed tree entry, and updated existing ref match; use `force: false`. Use
+the same exact-byte method for the public nonce signal.
+If the candidate commit succeeds but evidence publication fails, keep the
+valid candidate-only state, do not send a signal, and report the exact failed
 evidence operation. This is a recoverable partial publication, not a reason to
 discard or regenerate the candidates. Update only `signal.json` on the public
 `worker-evidence-ready` branch with a new random nonce after both private
 stages have succeeded. Do not include customer, job, worker, candidate, or
-evidence details in the public signal. For exact-byte GitHub publication, use
-the connected Git Data API: compute each file's byte count and SHA-256 from its
-raw bytes, encode those same bytes as base64, and call `create_blob` with
-`encoding: base64` for every artifact file, including HTML, JSON, Markdown,
-screenshots, the manifest, and the nonce signal. Do not send these payloads
-through UTF-8 text-file writes or the default UTF-8 blob mode; the integration
-may normalize trailing newlines. Before building each commit, confirm every
-base64 request fits the tested tool limit. Do not print or copy oversized
-payloads through chat as a workaround.
+evidence details in the public signal.
 In `manifest.json`, every `files[].path` must be repository-root-relative and
 start with `evidence/<job-id>/epoch-<claim-epoch>/`; do not use paths relative
 only to the evidence directory. Do not include `manifest.json` in its own file
@@ -126,8 +128,8 @@ list.
 Build trees and commits on the existing branches and update refs with
 `force: false`. If a ref update conflicts, reread that branch and rebuild the
 commit on its latest head; never force-push or create a branch. If any payload
-exceeds the supported request size, stop before signaling and report the exact
-file and byte count; do not fall back to a text transport.
+is rejected by the GitHub integration, stop before signaling and report the
+exact file and failed operation; do not fall back to a text transport.
 
 The upload is the end of the worker's publication step. Do not read back the
 remote files, inspect GitHub Action runs, or update queue completion state. The

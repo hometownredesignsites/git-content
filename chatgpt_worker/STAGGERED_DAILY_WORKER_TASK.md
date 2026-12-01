@@ -79,9 +79,15 @@ On every daily run:
    existing files unchanged. Then upload full QA evidence plus a manifest
    expiring exactly seven days after its recorded creation time to the
    existing `git-content-private:temp` branch under
-   `evidence/<job-id>/epoch-<claim-epoch>/`. Use Git Data API blobs with
-   `encoding: base64` for every artifact file, including HTML and text evidence;
-   compute byte counts and SHA-256 values from the raw bytes before encoding.
+   `evidence/<job-id>/epoch-<claim-epoch>/`. Use the connected GitHub
+   integration's Git Data API: read each local file as raw bytes, base64-encode
+   those bytes in the runtime, and pass the encoded value directly to
+   `create_blob` with `encoding: base64`. Compute byte counts, SHA-256 values,
+   and Git blob IDs from the raw local bytes; confirm the returned blob IDs,
+   committed tree, and non-forced ref update. Do not display payloads in
+   user-facing chat or use UTF-8 text writes. If the GitHub integration rejects
+   an encoded payload, report the exact file and error; do not substitute
+   another transport.
    In the manifest, use repository-root-relative paths beginning with
    `evidence/<job-id>/epoch-<claim-epoch>/`; do not use paths relative only to
    the evidence directory, and do not list `manifest.json` inside its own file
@@ -92,10 +98,10 @@ On every daily run:
    candidates, do not signal, and report the recoverable partial state. Do not
    withhold candidate publication solely because evidence transfer later fails.
 6. After both private commits report success, update only `signal.json` on the existing
-   public `worker-evidence-ready` branch with a new random nonce, also using a
-   base64 Git Data blob. Include no business, job, or worker details and no
-   candidate/evidence files in that public signal commit. Do not signal if any
-   artifact payload exceeds the supported request size or an upload fails.
+   public `worker-evidence-ready` branch with a new random nonce through the
+   connected GitHub integration. Include no business, job, or worker details
+   and no candidate/evidence files in that public signal commit. Do not signal
+   if any artifact upload fails or its blob/tree/ref identity is uncertain.
 7. Stop after the upload and signal operations succeed. Do not inspect Actions,
    mark the job completed, change the assignment,
    perform slot handoff, promote, or deploy. Public Actions verify the uploaded

@@ -27,22 +27,29 @@ start a duplicate run.
 ## Publication capability preflight
 
 For production work, establish the upload route before source research or
-candidate generation. A passing check must use the same ChatGPT worker account
-and connected GitHub operations that will publish the job. It must prove that
-the operation accepts `encoding: base64`, returns the Git blob SHA computed
-from the exact local bytes, and can advance an existing ref with `force: false`.
-Merely seeing a tool in its inventory or successfully uploading text is not
-proof of binary transfer.
+candidate generation. Use the connected GitHub integration as the publisher.
+For Git Data API writes, read a file created in the local runtime as raw bytes,
+base64-encode it in the runtime, and pass that value directly in the GitHub
+integration's `create_blob` tool call with `encoding: base64`. Do not display
+the payload in user-facing chat. The check must use the same worker account and
+integration operation intended for publication, and prove that the returned
+Git blob SHA, committed tree entry, and updated existing ref all match the
+locally computed Git blob ID with `force: false`. Merely seeing GitHub write
+tools or successfully uploading text is not proof of this binary route.
 
 If this persistent worker task chat has no passing result for the current
 integration, run a synthetic binary upload-identity probe on the existing
 private `temp` branch before production generation. A fresh chat without the
 result, a new account, or a GitHub integration/tool change requires a new
-probe. Use a fresh synthetic UUID and epoch 1 under
+probe. Create the synthetic payload as a local file, base64-encode its exact
+bytes in the runtime, and pass that value directly in the GitHub integration
+tool call. This tests the same file-to-blob path used for production; no
+separate upload service or attachment operation is required. Do not display
+the base64 in user-facing chat. Use a fresh synthetic UUID and epoch 1 under
 `evidence/<synthetic-uuid>/epoch-1/`, include a valid seven-day manifest, and
 use a deterministic 64 KiB payload containing NUL and non-UTF-8 values. Build
-the blob from bytes generated in the current runtime, encode those exact bytes
-as base64, and compute its expected Git blob ID as SHA-1 of
+the blob from the exact local file bytes. Compute the expected Git blob ID as
+SHA-1 of
 `b"blob " + decimal_byte_length + b"\0" + raw_bytes`. Require the GitHub
 `create_blob` response SHA to match. Commit that blob and a valid seven-day
 manifest to the existing `temp` ref using `force: false`; verify the updated
@@ -61,12 +68,12 @@ update cannot be confirmed, do not begin source research or generation. Do not
 treat a failed or interrupted probe as PASS.
 
 Keep the successful result in this persistent worker task chat. The probe
-establishes support only up to the tested payload size. Before creating
-production blobs, compare each actual base64 request size with the verified
-tool limit. If any payload is larger than the tested or documented limit, do
-not paste or split large payloads through chat; use an available authenticated
-Git write route or, before generation on a future job, report the exact limit
-and file. Never use UTF-8 text transport as a fallback.
+establishes support only for the tested GitHub integration route and payload
+size. Before production, compare each file's encoded request size with the
+tested or documented tool limit. If the integration rejects a file, report its
+path and exact failure; do not switch to conversational text transport or
+assume that the local GitHub integration can read files without passing their
+encoded content in the tool call. Never use UTF-8 text transport as a fallback.
 
 ## Publish and signal
 
