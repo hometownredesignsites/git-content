@@ -106,7 +106,17 @@ evidence folder and its seven-day manifest to the existing private `temp`
 branch under `evidence/<job-id>/epoch-<claim-epoch>/`. Then update only
 `signal.json` on the public `worker-evidence-ready` branch with a new random
 nonce. Do not include customer, job, worker, candidate, or evidence details in
-the public signal.
+the public signal. For exact-byte GitHub publication, use the connected Git
+Data API: compute each file's byte count and SHA-256 from its raw bytes, encode
+those same bytes as base64, and call `create_blob` with `encoding: base64` for
+every artifact file, including HTML, JSON, Markdown, screenshots, the manifest,
+and the nonce signal. Do not send these payloads through UTF-8 text-file writes
+or the default UTF-8 blob mode; the integration may normalize trailing newlines.
+Build trees and commits on the existing branches and update refs with
+`force: false`. If a ref update conflicts, reread that branch and rebuild the
+commit on its latest head; never force-push or create a branch. If any payload
+exceeds the supported request size, stop before signaling and report the exact
+file and byte count; do not fall back to a text transport.
 
 The upload is the end of the worker's publication step. Do not read back the
 remote files, inspect GitHub Action runs, or update queue completion state. The

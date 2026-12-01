@@ -108,6 +108,18 @@ evidence file. After upload succeeds, update only `signal.json` on the public
 `worker-evidence-ready` branch with a fresh random nonce. Include no customer,
 job, worker, candidate, or evidence data in that public commit.
 
+Use the connected GitHub Git Data API for exact-byte artifact publication.
+For every candidate, evidence file, manifest, and signal file, compute byte
+counts and SHA-256 from the original raw bytes, base64-encode those same bytes,
+and create the blob with `encoding: base64` (including UTF-8 HTML, JSON, and
+Markdown). Do not use a UTF-8 text-file write or default UTF-8 blob encoding for
+these payloads because the integration may normalize final newlines. Create a
+tree and commit against the observed head of the existing branch, then advance
+that existing ref with `force: false`. On a non-fast-forward conflict, reread
+the branch head and rebuild the tree/commit; never force-push or create a
+branch. If a payload exceeds the tool's size limit, do not switch to UTF-8
+transport or send the signal; report the file and byte count.
+
 After the upload and nonce push succeed, the worker's part is complete. It does
 not wait for, inspect, or interpret later GitHub Action runs. The public
 verifier Action checks the current claim, manifest expiry, evidence bytes,
