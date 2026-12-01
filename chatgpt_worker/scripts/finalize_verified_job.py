@@ -50,7 +50,7 @@ def main() -> int:
         private_job_path = args.private_root / "private_automation/queue/generation/jobs" / f"{args.job_id}.json"
         job = read_json(private_job_path)
         row = job.get("row") if isinstance(job.get("row"), dict) else {}
-        qa_path = args.evidence_root / "evidence" / args.job_id / f"epoch-{args.claim_epoch}" / "evidence/native-qa.json"
+        qa_path = args.evidence_root / "evidence" / args.job_id / f"epoch-{args.claim_epoch}" / "native-qa.json"
         qa_bytes = qa_path.read_bytes()
         qa = read_json(qa_path)
         if qa.get("job_id") != args.job_id or qa.get("claim_epoch") != args.claim_epoch:
