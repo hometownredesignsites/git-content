@@ -24,6 +24,42 @@ rejected, stop work and do not publish. If a heartbeat file for the same
 assignment already has a fresh timestamp, another invocation is active; do not
 start a duplicate run.
 
+## Publication capability preflight
+
+For production work, establish the upload route before source research or
+candidate generation. A passing check must use the same ChatGPT worker account
+and connected GitHub operations that will publish the job. It must prove that
+the operation accepts `encoding: base64`, can advance an existing ref with
+`force: false`, and can read back the created blob as the original bytes. Merely
+seeing a tool in its inventory or successfully uploading text is not proof of
+binary transfer.
+
+If this persistent worker task chat has no passing result for the current
+integration, run a synthetic binary round trip on the existing private `temp`
+branch before production generation. A fresh chat without the result, a new
+account, or a GitHub integration/tool change requires a new probe. Use a fresh
+synthetic UUID and epoch 1 under
+`evidence/<synthetic-uuid>/epoch-1/`, include a valid seven-day manifest, and
+use a deterministic 64 KiB payload containing NUL and non-UTF-8 values. Build
+the blob from bytes generated in the current runtime, encode those exact bytes
+as base64, commit with a non-force update, read the payload back through the
+same integration, and compare exact bytes, length, and SHA-256. This is a
+transport smoke test, not a production verifier run. Do not touch production
+results or queue records, create branches, or update the public signal. Remove
+the probe from the current `temp` tree with another non-force commit after
+readback when the interface supports deletion; if not, leave its valid
+seven-day manifest for the existing weekly purge. If the probe cannot be
+committed or read back exactly, do not begin source research or generation. Do
+not treat a failed or interrupted probe as PASS.
+
+Keep the successful result in this persistent worker task chat. The probe
+establishes support only up to the tested payload size. Before creating
+production blobs, compare each actual base64 request size with the verified
+tool limit. If any payload is larger than the tested or documented limit, do
+not paste or split large payloads through chat; use an available authenticated
+Git write route or, before generation on a future job, report the exact limit
+and file. Never use UTF-8 text transport as a fallback.
+
 ## Publish and signal
 
 Use the assigned `result_slug`, job ID, and epoch for the immutable candidate
@@ -39,13 +75,31 @@ Include a manifest with exact seven-day expiry, file paths, byte counts, and
 SHA-256 values. Keep all evidence private; never create per-run branches or put
 candidate/evidence content in a public repository or artifact.
 
-After both uploads succeed, update only `signal.json` on the existing public
-`worker-evidence-ready` branch with a fresh random nonce. Include no job,
-worker, or business data. The signal triggers GitHub Actions to verify the
-current claim, manifest, evidence bytes, and all three candidate bytes. Actions
-then complete the job and advance `current-todo`; the worker does not read back
-remote files, inspect Action runs, change queue completion state, or perform
-content-post slot handoff.
+Publish the candidate set as its own commit first, then the complete evidence
+tree and manifest as one commit on `temp`. Only after both ref updates succeed,
+update `signal.json` on the existing public `worker-evidence-ready` branch with
+a fresh random nonce. Include no job, worker, or business data. The signal
+triggers GitHub Actions to verify the current claim, manifest, evidence bytes,
+and all three candidate bytes. Actions then complete the job and advance
+`current-todo`; the worker does not inspect Action runs, change queue completion
+state, or perform content-post slot handoff.
+
+If the candidate commit succeeds and evidence publication fails, leave the
+verified candidates in place and report a candidate-only partial publication;
+do not send the signal. If both private commits succeed and the signal update
+fails, preserve both commits and report that the signal is the only remaining
+step. Do not roll back valid files, regenerate candidates, or create another
+branch to recover. For recovery, inspect the current refs and reconcile only
+the missing stage: complete candidates with no evidence means upload evidence;
+complete candidates and verified evidence with no signal means send the signal.
+Never overwrite a complete candidate set or send a second signal when the
+first signal's outcome is uncertain.
+
+For an ordinary successful commit, the GitHub verifier owns remote content
+verification. Read back exact bytes during the synthetic capability probe and
+when recovering an interrupted/uncertain publication; do not require a second
+remote readback after every successful production upload. Never send the
+signal when either private commit is absent or its status is uncertain.
 
 If upload or signal write fails, report the specific failed operation. Do not
 report completion. Do not stop merely because downstream Action results are not
