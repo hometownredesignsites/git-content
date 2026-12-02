@@ -206,7 +206,8 @@ screenshots in public logs or the public repository.
 
 After a generation job reaches `completed` with `qa_status: PASS`, the public
 `git-content` workflow `.github/workflows/content-post-slot-orchestrator.yml`
-scans pending handoffs on its existing hourly schedule and runs
+runs after a successful evidence-verifier workflow and also scans pending
+handoffs on its hourly schedule as a backstop. It runs
 `chatgpt_worker/scripts/handoff_content_post.py --all-pending`. Do not require
 the ChatGPT Scheduled task or its GitHub connector to clone repositories or
 write slot branches. Keep this workflow in the public `git-content` repository
