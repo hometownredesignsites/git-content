@@ -2,8 +2,13 @@ name: Assign and reconcile content-post slots
 
 on:
   schedule:
-    # Reconcile hourly and assign at most one customer batch per Eastern calendar day.
+    # Reconcile hourly as a backstop and assign at most one customer batch per Eastern calendar day.
     - cron: "17 * * * *"
+  workflow_run:
+    workflows:
+      - Verify and purge private worker evidence
+    types:
+      - completed
   workflow_dispatch:
     inputs:
       mode:
@@ -24,6 +29,10 @@ concurrency:
 
 jobs:
   orchestrate:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'worker-evidence-ready')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
