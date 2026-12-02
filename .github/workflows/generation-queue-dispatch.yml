@@ -7,10 +7,12 @@ on:
   workflow_run:
     workflows:
       - Verify and purge private worker evidence
+      - Queue High sites for ChatGPT workers
     types:
       - completed
     branches:
       - worker-evidence-ready
+      - chatgpt-worker
 
 permissions:
   contents: read
