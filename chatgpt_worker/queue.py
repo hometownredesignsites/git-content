@@ -99,12 +99,32 @@ def reconcile_sources(source_jobs: list[dict[str, Any]], existing: dict[str, dic
     return current, {"created": created, "ignored": ignored, "total": len(current)}
 
 
-def expire_claim(job: dict[str, Any], now: datetime) -> dict[str, Any]:
+def expire_claim(job: dict[str, Any], now: datetime,
+                 heartbeat_at_utc: str | None = None) -> dict[str, Any]:
+    """Expire an idle claim, using a matching mailbox pulse when supplied.
+
+    A dispatched assignment keeps its longer pickup lease until a worker writes
+    its first heartbeat. Once a matching heartbeat exists, that pulse defines
+    the active inactivity window: after 60 minutes without a newer pulse, the
+    dispatcher can expire the claim even if the stored pickup lease is later.
+    Invocation history is intentionally irrelevant; claim epoch fencing handles
+    any late writes from an expired attempt.
+    """
     result = deepcopy(job)
     claim = result.get("claim")
     if not claim or result.get("status") not in {"claimed", "generating", "validating"}:
         return result
-    if parse_time(claim["lease_expires_at_utc"]) > now:
+
+    lease_expires_at = parse_time(claim["lease_expires_at_utc"])
+    if isinstance(heartbeat_at_utc, str):
+        pulse_time = parse_time(heartbeat_at_utc)
+        # Ignore implausibly future-dated mailbox values. The heartbeat Action
+        # applies the same clock-skew tolerance before renewing a claim.
+        if pulse_time <= now + timedelta(seconds=60):
+            last_pulse = parse_time(claim["heartbeat_at_utc"])
+            lease_expires_at = max(last_pulse, pulse_time) + ACTIVE_LEASE
+
+    if lease_expires_at > now:
         return result
     for attempt in reversed(result.get("attempts", [])):
         if attempt.get("claim_epoch") == result.get("claim_epoch") and attempt.get("status") == "active":

@@ -449,13 +449,108 @@ class GitJobStore:
         raise GitStoreError(f"Private queue reconciliation did not converge. {last_error}")
 
     def recover_expired(self, now: datetime | None = None) -> dict[str, int]:
+        """Expire claims from one private-branch snapshot and clear stale locks.
+
+        A matching heartbeat mailbox pulse starts the 60-minute active lease,
+        even when the worker heartbeat Action has not yet persisted that pulse
+        to the job record. The branch update includes the job, inbox, and stale
+        heartbeat removal, so a concurrent worker heartbeat makes the
+        non-forced push fail and recovery is recomputed from the new head.
+        """
         now = now or datetime.now(timezone.utc)
-        recovered = 0
-        for job in self.list_jobs():
-            updated = self.update_job(job["job_id"], lambda current: expire_claim(current, now))
-            if job.get("claim") is not None and updated.get("claim") is None and updated.get("status") == "queued":
-                recovered += 1
-        return {"recovered": recovered, "total": len(self.list_jobs())}
+        jobs_dir = PurePosixPath("private_automation/queue/generation/jobs")
+        last_error = ""
+
+        for _ in range(self.retries):
+            with tempfile.TemporaryDirectory(prefix="chatgpt-worker-expire-") as temp:
+                checkout = self._clone(Path(temp), "repo")
+                base = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
+                jobs_path = checkout.joinpath(*jobs_dir.parts)
+                records: list[tuple[Path, dict[str, Any]]] = []
+                if jobs_path.exists():
+                    for path in sorted(jobs_path.glob("*.json")):
+                        try:
+                            job = json.loads(path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError) as error:
+                            raise GitStoreError("A private generation job record is invalid; refusing lease recovery.") from error
+                        if not isinstance(job, dict) or job.get("job_id") != path.stem:
+                            raise GitStoreError("Private generation job identity did not match its path.")
+                        records.append((path, job))
+
+                heartbeat_path = checkout.joinpath(*HEARTBEAT_SIGNAL.parts)
+                signal: dict[str, Any] | None = None
+                if heartbeat_path.is_file():
+                    try:
+                        value = json.loads(heartbeat_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        value = None
+                    if isinstance(value, dict) and value.get("schema_version") == 1:
+                        signal = value
+
+                assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
+                assignment: dict[str, Any] | None = None
+                if assignment_path.is_file():
+                    try:
+                        value = json.loads(assignment_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError) as error:
+                        raise GitStoreError("The current-todo assignment is invalid; refusing lease recovery.") from error
+                    if not isinstance(value, dict):
+                        raise GitStoreError("The current-todo assignment must be an object.")
+                    assignment = value
+
+                changed_paths: list[PurePosixPath] = []
+                recovered = 0
+                assignment_changed = False
+                for path, job in records:
+                    claim = job.get("claim") if isinstance(job.get("claim"), dict) else None
+                    matching_pulse = None
+                    if (claim and isinstance(signal, dict)
+                            and signal.get("job_id") == job.get("job_id")
+                            and signal.get("claim_epoch") == job.get("claim_epoch")
+                            and signal.get("worker_id") == claim.get("worker_id")
+                            and isinstance(signal.get("heartbeat_at_utc"), str)):
+                        try:
+                            matching_pulse = signal["heartbeat_at_utc"]
+                            # Validate before using the mailbox as lease evidence.
+                            if parse_time(matching_pulse) > now + timedelta(seconds=60):
+                                matching_pulse = None
+                        except (TypeError, ValueError):
+                            matching_pulse = None
+
+                    updated = expire_claim(job, now, matching_pulse)
+                    if updated == job:
+                        continue
+
+                    path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                    changed_paths.append(PurePosixPath(path.relative_to(checkout).as_posix()))
+                    recovered += 1
+
+                    if (assignment is not None
+                            and assignment.get("job_id") == job.get("job_id")
+                            and assignment.get("claim_epoch") == job.get("claim_epoch")):
+                        assignment["status"] = "lease_expired"
+                        assignment["lease_expires_at_utc"] = None
+                        assignment["heartbeat_at_utc"] = None
+                        assignment["job"] = updated
+                        assignment_changed = True
+
+                    if matching_pulse is not None and signal is not None:
+                        heartbeat_path.unlink(missing_ok=True)
+                        changed_paths.append(HEARTBEAT_SIGNAL)
+
+                if not changed_paths:
+                    return {"recovered": 0, "total": len(records)}
+
+                if assignment is not None and assignment_changed:
+                    assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                    changed_paths.append(CURRENT_TODO)
+
+                if self._push(checkout, base, list(dict.fromkeys(changed_paths)),
+                              f"generation queue: recover {recovered} expired claim(s)"):
+                    return {"recovered": recovered, "total": len(records)}
+                last_error = "Private queue branch advanced during lease recovery; recomputing from the latest head."
+
+        raise GitStoreError(f"Lease recovery did not converge after {self.retries} attempts. {last_error}")
 
     def complete_job(self, job_id: str, worker_id: str, epoch: int, result_record: dict[str, Any],
                      now: datetime | None = None) -> dict[str, Any]:
