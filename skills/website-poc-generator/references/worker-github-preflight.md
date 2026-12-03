@@ -9,8 +9,8 @@ assignment or job record directly.
 ## Lease renewal
 
 Each worker account checks the shared inbox once daily at its staggered time.
-The assignment has a 36-hour pickup lease to wait for an available worker. The
-first accepted heartbeat changes it to a renewable 60-minute active lease. At
+The assignment has a 36-hour pickup lease to wait for an available worker. A
+matching mailbox heartbeat starts a 60-minute active inactivity window. At
 startup and at least every 15 minutes while working, write
 `private_automation/queue/generation/current-todo/heartbeat.json` with:
 
@@ -18,11 +18,17 @@ startup and at least every 15 minutes while working, write
 - the exact `job_id`, `claim_epoch`, and `worker_id` from the assignment
 - a fresh `heartbeat_at_utc` timestamp in UTC
 
-A public Action validates the heartbeat and renews the lease using a fenced
-update. If the assignment changes, the lease expires, or the heartbeat write is
-rejected, stop work and do not publish. If a heartbeat file for the same
-assignment already has a fresh timestamp, another invocation is active; do not
-start a duplicate run.
+A public Action validates the heartbeat and renews the stored lease using a
+fenced update. The hourly dispatcher also expires a claim after 60 minutes
+without a newer matching mailbox pulse, regardless of the older invocation ID
+or the longer pickup expiry still shown in the assignment. It preserves attempt
+history, clears the stale heartbeat, and publishes the same job at a higher
+claim epoch. A fresh heartbeat for the same claim means another invocation may
+be active; do not start a duplicate run. If the heartbeat is 60 minutes old or
+more, wait for the dispatcher to publish the new assignment instead of writing
+over the old lock. If the mailbox is absent during the original pickup lease,
+the first worker may acquire it; if it is absent after an active lease began,
+wait for dispatcher recovery.
 
 ## Publication capability preflight
 

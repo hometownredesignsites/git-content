@@ -16,11 +16,17 @@ Each worker account runs one daily ChatGPT Scheduled task at its assigned,
 staggered time. The array of accounts checks the same private assignment inbox;
 the first worker to start writes the matching heartbeat, and other invocations
 stand down while that pulse is fresh. A dispatched assignment has a 36-hour
-pickup lease so it can wait for a worker's next daily slot. The first accepted
-heartbeat changes it to a renewable 60-minute active lease. The worker writes
+pickup lease so it can wait for a worker's next daily slot. A matching mailbox
+heartbeat starts the active lease. The worker writes
 `current-todo/heartbeat.json` at least every 15 minutes while working. The
 public `.github/workflows/generation-lease-heartbeat.yml` consumes fresh pulses
 and renews the claim only when job ID, epoch, worker ID, and lease all match.
+The dispatcher also treats the newest matching mailbox pulse as authoritative
+for inactivity: after 60 minutes without a newer pulse, its next hourly run
+expires the old claim even if the stored pickup lease is later. It preserves
+attempt history, clears the stale heartbeat, and claims the same job with a
+higher epoch. Invocation IDs are diagnostic only; old IDs never prevent a
+reclaim after the 60-minute heartbeat window.
 The verifier Action owns remote byte verification and queue completion; after
 successful completion it triggers the dispatcher to assign the next eligible
 customer. The worker does not inspect Action runs or mark the job completed
@@ -46,7 +52,7 @@ The command is dry-run by default. Add `--apply` to write new per-job JSON recor
 
 ## State transitions
 
-`queue.py` provides idempotent import, claim, heartbeat, expiry/requeue, and completion functions. A dispatched claim starts with a 36-hour pickup lease; its first accepted heartbeat changes it to a renewable 60-minute active lease. Expiry preserves the job and attempt history, clears the old claim, and allows a new claim with a higher `claim_epoch`. New claims contain no token material. Completion requires a `PASS` record for exactly the three named candidates with byte counts and SHA-256 values.
+`queue.py` provides idempotent import, claim, heartbeat, expiry/requeue, and completion functions. A dispatched claim starts with a 36-hour pickup lease. A matching mailbox heartbeat starts a 60-minute active inactivity window; a later matching pulse refreshes that window. The dispatcher expires a claim when either its active heartbeat window or its pickup lease has elapsed. Expiry preserves the job and attempt history, clears the old claim and stale heartbeat, and allows a new claim with a higher `claim_epoch`. Invocation IDs do not affect expiry. New claims contain no token material. Completion requires a `PASS` record for exactly the three named candidates with byte counts and SHA-256 values.
 
 `git_store.py` adds the local Git-backed persistence adapter. Each update uses a fresh clone of the private branch, changes only the target job record, and pushes a fast-forward commit. Git rejects a stale competing push; the store rereads the newest branch and recomputes the transition with bounded retries. A rejected push with no remote-head change is treated as an operational error. This implementation supports local operation and tests; the production ChatGPT scheduled worker must use its GitHub integration with equivalent conflict detection and claim fencing, not assume a local Git credential helper is available.
 

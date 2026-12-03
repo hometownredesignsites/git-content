@@ -67,17 +67,26 @@ nonce-only signal branch.
 Each worker account checks the shared assignment once daily at its staggered
 schedule time. Use the exact `job_id`, `claim_epoch`, and `worker_id` in the
 current assignment. Do not claim a different job. The initial claim has a
-36-hour pickup lease; the first accepted heartbeat changes it to a renewable
-60-minute active lease. While working, update
+36-hour pickup lease. A matching heartbeat mailbox pulse starts a 60-minute
+active inactivity window; every later matching pulse refreshes that window.
+While working, update
 `current-todo/heartbeat.json` at least every 15 minutes with those values and a
 fresh UTC timestamp. A public GitHub Action validates the pulse and renews the
-lease using a fenced update. In an ordinary scheduled invocation, a fresh pulse
-means another worker may be active and the invocation must stand down. In an
-explicitly authorized recovery after the prior process is confirmed stopped, a
-fresh or stale pulse from that stopped attempt is not itself a rejection and
-does not block recovery. Resume the same assignment only while the live
-assignment and job still match the exact job, epoch, and worker IDs, the claim
-lease is unexpired, and no other worker is active. Inspect the current private
+lease using a fenced update. The public hourly dispatcher also reads the latest
+matching mailbox pulse from the same private branch snapshot. If no newer pulse
+arrives for 60 minutes, the dispatcher expires the claim on its next run, even
+if the assignment still shows the longer pickup lease. It preserves attempt
+history, clears the stale mailbox, and claims the same queued job with a higher
+epoch. Any worker account may process that new assignment; prior invocation IDs
+and attempt history do not block it. In an ordinary scheduled invocation, a
+fresh pulse with a different invocation ID means another execution may be active
+and the invocation must stand down. A pulse at least 60 minutes old is not a
+lock to replace directly: wait for the dispatcher to publish the next epoch.
+If the mailbox is absent during the original pickup lease, the first worker may
+acquire it. If it is absent after an active lease began, wait for dispatcher
+recovery. Resume the same assignment only while the live assignment and job
+still match the exact job, epoch, and worker IDs, the claim lease is unexpired,
+and no other worker is active. Inspect the current private
 candidate/evidence refs and public signal before resuming. A complete candidate
 set is immutable: fetch and rehash it, rerun QA on its exact bytes, and never
 overwrite it. If the candidates exist without a manifest or signal, publish
@@ -228,4 +237,4 @@ used by the legacy publisher; it is not copied from the private results
 folder's `result_slug`.
 ## Invocation lock identity
 Each ChatGPT execution is one invocation. Generate one UUID v4 as `invocation_id` at invocation start and keep it unchanged across that invocation's retries and heartbeat renewals. New chats, scheduled runs, and resumed executions use fresh IDs. This ID identifies the process holding the heartbeat mailbox; it does not replace the dispatcher `worker_id`, job ID, or claim epoch.
-Every new heartbeat write includes `invocation_id` alongside the exact assigned job ID, claim epoch, worker ID, and UTC timestamp. Before writing, reread the assignment and heartbeat. A matching claim tuple plus the same invocation ID means this execution owns the lock. A fresh heartbeat with a different invocation ID is another execution, even if its worker ID matches. A legacy heartbeat without an ID is an unknown owner and can never be treated as self. Do not overwrite a fresh other/unknown-owner heartbeat. If the mailbox is absent or stale, write using a non-forced update to the existing private branch and reread after any conflict or uncertain result; proceed only when the stored invocation ID matches yours. Keep renewing at least every 15 minutes.
+Every new heartbeat write includes `invocation_id` alongside the exact assigned job ID, claim epoch, worker ID, and UTC timestamp. Before writing, reread the assignment and heartbeat. A matching claim tuple plus the same invocation ID means this execution owns the current lock. A fresh heartbeat with a different invocation ID is another execution, even if its worker ID matches. A legacy heartbeat without an ID is an unknown owner and can never be treated as self. Do not overwrite a fresh other/unknown-owner heartbeat. If the mailbox is absent during the pickup lease, the first worker may acquire it. If the heartbeat is 60 minutes old or more, the hourly dispatcher expires that claim and publishes a new epoch; wait for that assignment instead of overwriting the stale mailbox. Keep renewing at least every 15 minutes. The invocation ID does not extend the lease or block expiry.

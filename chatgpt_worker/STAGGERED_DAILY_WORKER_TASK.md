@@ -13,8 +13,9 @@ assignment to `current-todo`; successful verification also triggers it
 immediately to publish the next assignment. Any worker account may pick it up.
 The first account to start wins by writing a fresh heartbeat; other accounts
 must stand down while that heartbeat is fresh. The assignment has a 36-hour
-pickup lease, then a 60-minute lease renewed by GitHub Actions after the worker
-starts.
+pickup lease. A matching heartbeat starts a 60-minute active inactivity
+window; the public dispatcher expires and reclaims the job after 60 minutes
+without a newer matching pulse.
 
 ## Task instructions
 
@@ -27,15 +28,17 @@ On every daily run:
    source row, result slug, and lease expiry. Never claim or select another
    customer. If the lease has expired or the assignment identity changes, stop
    without publishing.
-3. Read the heartbeat mailbox. For an ordinary scheduled invocation, a fresh
-   pulse for this assignment means another account or invocation may be active;
-   do nothing. For an explicitly authorized recovery after the prior process
-   stopped, its last pulse may still be fresh; that pulse does not prevent
-   recovery when the operator confirms the prior process is stopped and no
-   other worker is active. A stale pulse is not, by itself, proof that the
-   claim expired or was rejected. Continue recovery only when the live
-   assignment and job still match the same job ID, claim epoch, and worker ID,
-   the claim lease is unexpired, and no other worker is active. Inspect remote
+3. Read the heartbeat mailbox. For an ordinary scheduled invocation, a matching
+   pulse less than 60 minutes old with another invocation ID means another
+   execution may be active; do nothing. If the pulse is 60 minutes old or more,
+   do not overwrite it or try to reclaim the current epoch. The hourly public
+   dispatcher expires the claim, preserves attempt history, clears the stale
+   heartbeat, and publishes a new assignment with a higher epoch. Reread the
+   assignment after that dispatch and process only the current epoch. A missing
+   heartbeat during the 36-hour pickup lease may be acquired by the first
+   worker; if an active lease had already begun, wait for the dispatcher when
+   its mailbox is missing. Invocation history does not block a job after its
+   60-minute active window expires. Inspect remote
    candidate, evidence, and signal state before resuming. If all three expected
    HTML files exist at the exact assigned result path, fetch, rehash, and rerun
    QA against those exact bytes; never overwrite or republish them. If the
@@ -49,10 +52,9 @@ On every daily run:
    `private_automation/queue/generation/current-todo/heartbeat.json` with
    schema version 1, those exact claim identifiers, and a fresh UTC timestamp
    before generation and at least every 15 minutes while working. This fresh
-   mailbox pulse is the fenced renewal request; the public GitHub heartbeat
-   Action applies it to the job and renews the lease. Do not wait for an old
-   heartbeat timestamp to become fresh, and do not update the job record or
-   assignment directly. If the assignment changed, the claim lease expired,
+   mailbox pulse is the renewal request; the public GitHub heartbeat Action
+   applies it to the job and renews the lease. Do not update the job record or
+   assignment directly. If the assignment changed, a newer epoch was issued,
    another worker may still be active, or the pulse is rejected/superseded,
    stop without publishing. If creating or updating the pulse conflicts,
    reread the assignment and mailbox; stop if a competing fresh pulse exists.
