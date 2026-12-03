@@ -16,19 +16,25 @@ startup and at least every 15 minutes while working, write
 
 - `schema_version: 1`
 - the exact `job_id`, `claim_epoch`, and `worker_id` from the assignment
+- the execution's `invocation_id`
 - a fresh `heartbeat_at_utc` timestamp in UTC
 
+Generate the ID once for a genuinely new invocation, save it with the claim
+identity in `evidence/run-state.json` before the first heartbeat, and include it
+in progress/handoff reports. Reuse it for retries and continuations of that same
+invocation. If the current heartbeat has the same claim identity and saved ID,
+it is this invocation's own lock: renew it and continue. A different fresh ID
+means a separate execution may be active; do not overwrite it.
+
 A public Action validates the heartbeat and renews the stored lease using a
-fenced update. The hourly dispatcher also expires a claim after 60 minutes
-without a newer matching mailbox pulse, regardless of the older invocation ID
-or the longer pickup expiry still shown in the assignment. It preserves attempt
-history, clears the stale heartbeat, and publishes the same job at a higher
-claim epoch. A fresh heartbeat for the same claim means another invocation may
-be active; do not start a duplicate run. If the heartbeat is 60 minutes old or
-more, wait for the dispatcher to publish the new assignment instead of writing
-over the old lock. If the mailbox is absent during the original pickup lease,
-the first worker may acquire it; if it is absent after an active lease began,
-wait for dispatcher recovery.
+fenced update. The hourly dispatcher expires claims after 60 minutes without a
+newer matching mailbox pulse, regardless of invocation ID or the longer pickup
+expiry shown in the assignment. It preserves attempt history, clears the stale
+heartbeat, and publishes the same job at a higher claim epoch. Workers must
+wait for this dispatcher recovery rather than clearing or replacing stale
+heartbeats themselves. If the mailbox is absent during the original pickup
+lease, the first worker may acquire it; if it is absent after an active lease
+began, wait for dispatcher recovery.
 
 ## Publication capability preflight
 
