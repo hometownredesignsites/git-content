@@ -2,7 +2,7 @@ name: Dispatch one generation job to current-todo
 
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
   workflow_run:
     workflows:

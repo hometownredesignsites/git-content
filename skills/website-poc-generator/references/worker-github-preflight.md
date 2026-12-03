@@ -49,6 +49,15 @@ Git blob SHA, committed tree entry, and updated existing ref all match the
 locally computed Git blob ID with `force: false`. Merely seeing GitHub write
 tools or successfully uploading text is not proof of this binary route.
 
+**Base64 in the GitHub tool argument is the approved exact-byte transport.**
+It is not the prohibited lossy UTF-8/text-file fallback. Do not reject a
+`create_blob` call merely because its `content` parameter is represented as a
+string: with `encoding: base64`, that string is the Git Data API's byte-safe
+request representation. The prohibition is against changing file bytes into
+UTF-8 text, sending payloads in conversational narration, or using a tool
+operation that normalizes the artifact. Keep the encoded value inside the
+GitHub tool argument only.
+
 If this persistent worker task chat has no passing result for the current
 integration, run a synthetic binary upload-identity probe on the existing
 private `temp` branch before production publication, ideally before generation.
