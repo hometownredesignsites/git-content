@@ -98,7 +98,7 @@ as a fallback.
 
 ## Publish and signal
 
-Use the assigned `result_slug`, job ID, and epoch for the immutable candidate
+Use the assigned `result_slug`, job ID, and epoch for the candidate checkpoint
 path on private `chatgpt-worker`:
 
 `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/`
@@ -107,29 +107,38 @@ Publish the complete evidence tree on the existing private `temp` branch at:
 
 `evidence/<job-id>/epoch-<claim-epoch>/`
 
-Include a manifest with exact seven-day expiry, file paths, byte counts, and
-SHA-256 values. Keep all evidence private; never create per-run branches or put
+Keep candidate HTML and evidence private; never create per-run branches or put
 candidate/evidence content in a public repository or artifact.
 
-Publish the candidate set as its own commit first, then the complete evidence
-tree and manifest as one commit on `temp`. Only after both ref updates succeed,
-update `signal.json` on the existing public `worker-evidence-ready` branch with
-a fresh random nonce. Include no job, worker, or business data. The signal
-triggers GitHub Actions to verify the current claim, manifest, evidence bytes,
-and all three candidate bytes. Actions then complete the job and advance
-`current-todo`; the worker does not inspect Action runs, change queue completion
-state, or perform content-post slot handoff.
+After the minimum pre-upload gate in the skill, publish all three HTML files
+together as a provisional candidate checkpoint. This commit only preserves the
+files; it does not assert full QA, trigger verification, or authorize handoff.
+Complete the full static and Chromium QA against the uploaded exact bytes.
+While no evidence manifest or signal exists, a QA correction may update this
+provisional candidate set; reupload the changed bytes and rerun every affected
+check. Once full QA passes, freeze the candidate set.
 
-If the candidate commit succeeds and evidence publication fails, leave the
-verified candidates in place and report a candidate-only partial publication;
-do not send the signal. If both private commits succeed and the signal update
-fails, preserve both commits and report that the signal is the only remaining
-step. Do not roll back valid files, regenerate candidates, or create another
-branch to recover. For recovery, inspect the current refs and reconcile only
-the missing stage: complete candidates with no evidence means upload evidence;
-complete candidates and verified evidence with no signal means send the signal.
-Never overwrite a complete candidate set or send a second signal when the
-first signal's outcome is uncertain.
+Then publish the complete evidence tree and manifest as one commit on `temp`.
+The manifest must expire exactly seven days after creation and include each
+evidence file's repository-root-relative path, byte count, and SHA-256 value.
+Only after both candidate and evidence ref updates are confirmed and full native
+QA is `PASS`, update `signal.json` on the existing public
+`worker-evidence-ready` branch with a fresh random nonce. Include no job,
+worker, or business data. The signal triggers GitHub Actions to verify the
+current claim, manifest, evidence bytes, and all three candidate bytes. Actions
+then complete the job and advance `current-todo`; the worker does not inspect
+Action runs, change queue completion state, or perform content-post slot
+handoff.
+
+If full QA or evidence publication is interrupted after the candidate
+checkpoint, preserve the candidates and resume by fetching and rehashing them.
+If QA corrections are required before evidence or signal publication, update
+the provisional checkpoint and repeat affected QA. If both private commits
+succeed and the signal update fails, preserve both commits and report that the
+signal is the only remaining step. Do not roll back valid files or create
+another branch to recover. Once full QA has passed, do not alter the frozen
+candidate set unless you rebuild and verify matching evidence before signaling.
+Never send a second signal when the first signal's outcome is uncertain.
 
 For an ordinary successful commit, the GitHub verifier owns remote SHA-256
 content verification. Compare each returned Git blob SHA with the Git blob ID

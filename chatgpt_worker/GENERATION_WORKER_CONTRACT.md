@@ -32,13 +32,19 @@ The complete local evidence package also includes all digest-bound screenshots
 and other supporting QA artifacts required by the skill. The list above is the
 core output set, not a limit on referenced evidence files.
 
-Use the skill's exact-byte static and Chromium QA requirements. A candidate is
-eligible only when its exact saved bytes pass the skill's required checks. A
-transient runtime interruption or harness error is not a candidate failure or
-pass; follow the skill's harness recovery steps and inspect returned values
-before classifying a smoke-test failure. Do not complete the
-queue job when the aggregate native QA status is `PARTIAL`, `FAIL`, or
-`BLOCKED`.
+Use the skill's exact-byte static and Chromium QA requirements. After the minimum
+pre-upload gate, the worker may stage the three private HTML candidates as a
+provisional checkpoint so a runtime interruption does not lose them. The
+checkpoint is not a QA pass or approval for downstream use. Complete full QA on
+the exact uploaded bytes; while evidence and signal are absent, a required
+correction may update the provisional files, followed by affected QA retests.
+Freeze the candidate set only after full QA passes. Publish evidence only for
+those final candidate digests, and do not send the signal or complete the job
+unless aggregate native QA is `PASS`. A transient runtime interruption or
+harness error is neither a candidate failure nor a pass; follow the skill's
+harness recovery steps and inspect returned values before classifying a
+smoke-test failure. Do not complete the queue job when aggregate native QA is
+`PARTIAL`, `FAIL`, or `BLOCKED`.
 
 ## Simulation mode
 
@@ -107,9 +113,24 @@ otherwise let the lease expire. The dispatcher then issues a new, higher epoch,
 fencing off the old attempt.
 
 The skill writes one run-specific output directory. Pass the exact claim values,
-source row, and output directory into the skill; do not edit candidate HTML
-after QA. Publish only when `native_qa_status` is `PASS`, the source host matches
-the assigned job, and the candidate digests match the saved bytes.
+source row, and output directory into the skill. After the minimum pre-upload
+gate, write the three HTML files under the assigned
+`results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` path on private
+`chatgpt-worker` as a provisional checkpoint. Verify exact bytes and Git blob
+identity. Complete the full static and Chromium QA against those uploaded bytes.
+Before an evidence manifest or signal exists, a QA correction may update the
+provisional candidate files; reupload changed bytes and rerun all affected
+checks. Once full QA passes, freeze the candidates and publish the complete
+evidence tree to private `temp` under `evidence/<job-id>/epoch-<claim-epoch>/`,
+with a manifest expiring exactly seven days after creation and byte counts and
+SHA-256 values for every evidence file. Every manifest `files[].path` must be
+repository-root-relative and start with `evidence/<job-id>/epoch-<claim-epoch>/`
+(for example, `evidence/<job-id>/epoch-<claim-epoch>/native-qa.json`), not
+relative only to the evidence directory. List payload files only; do not list
+`manifest.json` inside its own file array. After candidate and evidence commits
+are confirmed and native QA is `PASS`, update only `signal.json` on the public
+`worker-evidence-ready` branch with a fresh random nonce. Include no customer,
+job, worker, candidate, or evidence data in that public commit.
 
 Write the three HTML files under
 `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` on the private
