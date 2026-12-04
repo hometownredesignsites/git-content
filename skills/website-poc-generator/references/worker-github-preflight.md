@@ -6,7 +6,21 @@ private `chatgpt-worker` branch and processes only the `job` included in that
 assignment. Do not poll the whole queue, claim another job, or modify the
 assignment or job record directly.
 
-## Lease renewal
+## Select the ownership protocol
+
+If the live assignment contains
+`lock_protocol: "in-progress-file-v1"`, follow
+[`worker-lock-protocol.md`](worker-lock-protocol.md). That mode has one global
+in-progress file, a fixed expiry, and no epochs or heartbeat writes. Skip the
+legacy lease-renewal instructions and the per-chat synthetic upload probe;
+publish actual files with exact-byte Git blob verification.
+
+If the assignment has no lock-protocol marker and contains `claim_epoch`, it is
+still on the legacy protocol below. Continue its heartbeat and epoch rules;
+the skill update alone does not migrate the dispatcher or private schemas.
+Never combine the protocols.
+
+## Legacy lease renewal
 
 Each worker account checks the shared inbox once daily at its staggered time.
 The assignment has a 36-hour pickup lease to wait for an available worker. A
@@ -36,7 +50,11 @@ heartbeats themselves. If the mailbox is absent during the original pickup
 lease, the first worker may acquire it; if it is absent after an active lease
 began, wait for dispatcher recovery.
 
-## Publication capability preflight
+## Legacy publication capability preflight
+
+This synthetic probe is only a legacy-protocol requirement. The simplified
+lock protocol does not repeat synthetic publication tests for each new chat or
+account; it verifies the actual candidate and evidence blobs during upload.
 
 For production work, check the upload route early. Use the connected GitHub
 integration as the publisher.
