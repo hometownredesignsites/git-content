@@ -18,7 +18,7 @@ Required: existing business website URL. If absent, ask only for the URL before 
 
 Optional: business name when unclear; additional source URLs or user facts; output directory or naming preference. Reuse facts already provided in the conversation; do not ask the user to repeat them.
 
-For a queue-worker invocation, read the live assignment and follow exactly one ownership protocol: the simplified `in-progress-file-v1` protocol when the assignment advertises it, or the legacy epoch/heartbeat protocol when the assignment contains `claim_epoch` and has no lock-protocol marker. Never mix the two. Preserve whichever job and ownership identifiers the selected protocol supplies. After the minimum pre-upload gate, stage the three exact HTML files in the assigned private results path so they survive a later runtime interruption; finish full native QA and publish its evidence afterward. Include `claim_epoch` in evidence only for a legacy assignment; use `lock_id` for the simplified protocol. A standalone skill run without queue context may omit queue identifiers.
+For a queue-worker invocation, read the current private assignment and acquire the one global `current-todo/in-progress.json` lock before production work. The lock has a UUID `lock_id` and fixed expiry; there are no epochs, heartbeats, or per-customer locks. Preserve the same job and lock IDs throughout the run. After the minimum pre-upload gate, publish the three exact HTML files first so a later interruption does not lose them, then complete native QA and publish evidence. A standalone skill run without queue context may omit queue identifiers.
 
 ## Workflow
 
@@ -26,11 +26,11 @@ Use the following compact sequence. Open linked references at the phase where th
 
 ### 0. Preflight and execution profile
 
-This skill targets an unattended ChatGPT session. Before source research, create a fresh writable output directory and perform one marker write/read/delete. Check Python and available Chromium/Playwright once, then continue with the run. Do not repeat setup checks after ordinary tool retries when the capability is unchanged. In queue mode, select the ownership protocol from the live assignment as described in [the worker lock reference](references/worker-lock-protocol.md). Legacy assignments continue to follow the legacy GitHub handoff reference; `in-progress-file-v1` assignments do not require its synthetic upload probe. Use the connected GitHub integration to publish actual files as exact base64 Git blobs and verify their returned blob IDs, committed tree entries, and non-forced ref updates. If an upload fails, inspect the tool error, correct the request, and retry with the correction; continue generation, QA, and checkpointing while publication recovers. Never switch to lossy text transport or expose base64 in chat. Follow the runtime matrix for transient tool-service failures, and do not replay completed work. Perform only the in-session QA defined in [QA requirements](references/qa-requirements.md), using short, phase-specific Python cells written in this session. Validate QA code before trusting results; distinguish harness errors from candidate failures and rerun affected checks against exact saved bytes after a correction. Do not fetch GitHub runner chunks, transfer repository scripts into Python Run, invoke workflow validators, or attempt the official 27-check suite. Test exact saved bytes at 1440×900 and 390×844; also measure contact layout at 768×900. Tie every result and screenshot to its SHA-256. When a contact form exists, capture and inspect focused desktop and mobile contact screenshots. If QA capability is unavailable while storage is available, continue safe generation and report only dependent checks as BLOCKED.
+This skill targets an unattended ChatGPT session. Before source research, create a fresh writable output directory and perform one marker write/read/delete. Check Python and available Chromium/Playwright once, then continue with the run. In queue mode, follow [the single-lock workflow](references/worker-lock-protocol.md); no synthetic GitHub upload preflight is required. Use the connected GitHub integration to publish actual files as exact base64 Git blobs and verify their returned blob IDs, committed tree entries, and non-forced ref updates. If an upload fails, inspect the tool error, correct the request, and retry with the correction; continue generation, QA, and checkpointing while publication recovers. Never switch to lossy text transport or expose base64 in chat. Follow the runtime matrix for transient tool-service failures, and do not replay completed work. Perform only the in-session QA defined in [QA requirements](references/qa-requirements.md), using short, phase-specific Python cells written in this session. Validate QA code before trusting results; distinguish harness errors from candidate failures and rerun affected checks against exact saved bytes after a correction. Do not fetch GitHub runner chunks, transfer repository scripts into Python Run, invoke workflow validators, or attempt the official 27-check suite. Test exact saved bytes at 1440×900 and 390×844; also measure contact layout at 768×900. Tie every result and screenshot to its SHA-256. When a contact form exists, capture and inspect focused desktop and mobile contact screenshots. If QA capability is unavailable while storage is available, continue safe generation and report only dependent checks as BLOCKED.
 
 **Binary upload clarification:** Base64 passed as the `content` value of `create_blob` with `encoding: base64` is the approved exact-byte upload. Although the API argument is a string, this is not a UTF-8/text-file fallback. Never transcode the file to UTF-8 or display the base64 in user-facing chat. Read the local file bytes, encode them in the runtime, and supply that encoded value only in the GitHub tool call.
 
-For a queue-worker invocation, read the live private `current-todo/assignment.json` once and process only that assigned customer. In the simplified protocol, the dispatcher publishes one assignment and workers serialize on the single global `current-todo/in-progress.json` lock. A worker with an unexpired lock for any customer stands down. Lock acquisition is one atomic non-forced update; a conflict means another worker won. The lock has a fixed expiry and no heartbeat renewal. The dispatcher owns expired-lock recovery, verification, completion, and slot handoff. Existing assignments that still contain `claim_epoch` and lack `lock_protocol: "in-progress-file-v1"` remain on the legacy epoch/heartbeat protocol until the dispatcher and private schemas are migrated. Do not infer migration from this skill text alone. In either mode, the worker handles only its assigned customer, stages HTML candidates after the minimum pre-upload gate, completes full QA, publishes evidence, and sends the public nonce only after full QA passes. Do not claim another job, inspect downstream Action runs, or update completion state.
+For a queue-worker invocation, read the live private `current-todo/assignment.json` and process only that assigned customer. Acquire the single global `current-todo/in-progress.json` lock with a fresh UUID and a non-forced update to the existing private branch. A current lock for any job means stand down unless a local checkpoint for this same run matches both its job ID and lock ID. The lock expires 12 hours after it starts; there is no heartbeat or renewal. The dispatcher owns expired-lock recovery. The verifier owns successful completion and lock removal. Never claim another job, clear or extend a lock, inspect downstream Action runs, or update completion state.
 
 If a production attempt is resumed in a different chat/account/runtime, do not require access to the previous runtime's local directory. Follow the staged production-recovery rule in the runtime capability matrix. Candidate files present without an evidence manifest or signal are a provisional checkpoint: fetch and rehash them, then finish full QA on those exact bytes; apply and upload a correction only while evidence and signal are still absent. Once full QA passes, freeze the candidate bytes and publish matching evidence. If full QA and evidence are already published but the signal is absent, verify their exact digests and send only the signal. If local work is unavailable and no reusable candidate checkpoint exists, use a verified attached package or start a fresh local run under the same live assignment after confirming the prior worker stopped. Never reuse an old local path or hash, and never change or reclaim the live assignment.
 
@@ -82,7 +82,7 @@ Mirror whether the source site has a contact form: if the source has none, do no
 
 Before the full browser QA, save and reread all three candidate HTML files. Run the minimum pre-upload gate against their exact bytes: each is a complete standalone HTML document; each has the assigned Forty, Landed, or Story signature; there are no template placeholders/demo copy or unsupported business claims; CSS and JavaScript are inline with no required external stylesheet, script, build step, sibling asset, or unresolved local file reference; policy-approved source image URLs may remain remote; no file upload control exists; and every form is inert with the required no-send disclosure. Correct any failure and repeat this gate. Compute and record each final byte count and SHA-256.
 
-For queue work, publish the three files together to the assigned private results path as a **provisional candidate checkpoint**. Use `results/<result_slug>/run-<job-id>-lock-<lock-id>/` for `in-progress-file-v1`, or `results/<result_slug>/run-<job-id>-epoch-<claim-epoch>/` for a legacy assignment. Verify each blob identity, tree entry, and non-forced ref update. This private checkpoint is not QA approval or release-ready output; no verifier, content-post handoff, or completion action runs from this private results commit. Record `candidate_checkpoint: PUBLISHED` and `native_qa_status: PENDING` in the local run-state checkpoint. If the upload fails, preserve the exact local files and continue full QA while recovering the upload route.
+For queue work, publish the three files together to the assigned private results path as a **provisional candidate checkpoint**: `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. Verify each blob identity, tree entry, and non-forced ref update. This private checkpoint is not QA approval or release-ready output; the verifier waits for the complete evidence package and public nonce. Record `candidate_checkpoint: PUBLISHED` and `native_qa_status: PENDING` in the local run-state checkpoint. If the upload fails, preserve the exact local files and continue full QA while recovering the upload route.
 
 ### 4. Full native QA, review, and repair
 
@@ -97,19 +97,14 @@ Follow [the ChatGPT-native deliverable and evidence contract](references/evidenc
 ### 6. Save and report
 
 Save the three standalone HTML candidates and required evidence in the run
-output directory. Preserve the live assignment's identifiers in evidence.
-Never select or claim a different job. For `in-progress-file-v1`, acquire and
-retain the single global lock described in the worker lock reference; do not
-write a heartbeat. For a legacy assignment with `claim_epoch` and no lock
-protocol marker, follow the legacy heartbeat instructions in the worker GitHub
-reference so the live dispatcher continues to recognize the assignment.
+output directory. Preserve the live assignment's job ID and lock ID in
+evidence. Never select or claim a different job. Acquire and retain the single
+global lock described in the worker lock reference; never write a heartbeat.
 
 After full native QA passes, freeze the exact candidate bytes and publish the
 full evidence folder and its seven-day manifest as one commit to the existing
-private `temp` branch. Use `evidence/<job-id>/lock-<lock-id>/` for the
-simplified lock protocol and `evidence/<job-id>/epoch-<claim-epoch>/` for a
-legacy assignment. The
-evidence must describe and hash the candidate bytes already stored in the
+private `temp` branch under `evidence/<job-id>/lock-<lock-id>/`. The evidence
+must describe and hash the candidate bytes already stored in the
 private results path. For every candidate/evidence file, read the exact local
 bytes, compute byte count, SHA-256, and Git blob ID, base64-encode those bytes
 in the runtime, and pass that value directly as the GitHub integration's
@@ -133,10 +128,8 @@ candidates. Update only `signal.json` on the public
 stages have succeeded. Do not include customer, job, worker, candidate, or
 evidence details in the public signal.
 In `manifest.json`, every `files[].path` must be repository-root-relative and
-start with `evidence/<job-id>/lock-<lock-id>/` for the simplified protocol or
-`evidence/<job-id>/epoch-<claim-epoch>/` for a legacy assignment; do not use
-paths relative only to the evidence directory. Do not include `manifest.json`
-in its own file list.
+start with `evidence/<job-id>/lock-<lock-id>/`; do not use paths relative only
+to the evidence directory. Do not include `manifest.json` in its own file list.
 Build trees and commits on the existing branches and update refs with
 `force: false`. If a ref update conflicts, reread that branch and rebuild the
 commit on its latest head; never force-push or create a branch. On a tool error,
@@ -162,21 +155,11 @@ The task is complete for this skill when all three named files exist, are indepe
 
 ## Safe output rule
 
-Standalone runs create local POC files only unless the user separately requests a repository write. A queue-worker invocation is authorized to publish only to the private results and evidence paths assigned to its current job and selected ownership protocol, using the scheduled worker's GitHub integration. In lock mode, include the current `lock_id`; in legacy mode, include the assigned epoch. This publication stores candidate artifacts; it does not deploy or overwrite a business website.
+Standalone runs create local POC files only unless the user separately requests a repository write. A queue-worker invocation is authorized to publish only to the private results and evidence paths assigned to its current job and live `lock_id`, using the scheduled worker's GitHub integration. This publication stores candidate artifacts; it does not deploy or overwrite a business website.
 ## Queue ownership
 
-Select the protocol from the live assignment; see
-[`worker-lock-protocol.md`](references/worker-lock-protocol.md). In the
-simplified `in-progress-file-v1` mode, use one global in-progress lock with a
-fixed expiry and no worker heartbeat. Store its `lock_id` in the local run
-checkpoint. Only the dispatcher/verifier removes the lock after verified
-completion or expiry; the worker never clears it directly. A late run whose
-lock ID is no longer current cannot signal completion.
-
-For an existing legacy assignment that contains `claim_epoch` but no
-`lock_protocol` marker, retain the current heartbeat protocol for that job.
-Keep one invocation ID across retries/continuations, update its matching
-heartbeat at the required interval, and let the current dispatcher handle
-expiry and epoch recovery. A new lock protocol is active only after the live
-dispatcher publishes its marker; editing this skill does not migrate queue
-records or Actions.
+Use the single global lock procedure in
+[`worker-lock-protocol.md`](references/worker-lock-protocol.md). Store its
+`lock_id` in the local run checkpoint and preserve it through retries and
+continuations. The dispatcher removes expired locks; the verifier removes the
+matching lock after verified completion. Workers never clear or extend locks.

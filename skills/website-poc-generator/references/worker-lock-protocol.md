@@ -1,58 +1,69 @@
-# Queue ownership: single in-progress lock
+# Single in-progress lock
 
-This is the simplified queue protocol. It becomes active only when the live
-assignment advertises `lock_protocol: "in-progress-file-v1"`. Do not infer
-that the dispatcher has migrated from a missing heartbeat or from a worker
-prompt.
+The private queue has one inbox and one global lock:
 
-Until the dispatcher and private queue schema publish that marker, assignments
-that contain `claim_epoch` use the legacy protocol in
-[`worker-github-preflight.md`](worker-github-preflight.md). Do not mix the two
-protocols. In particular, do not stop heartbeating a legacy assignment.
+- Inbox: `private_automation/queue/generation/current-todo/assignment.json`
+- Lock: `private_automation/queue/generation/current-todo/in-progress.json`
 
-## Start one job
+The public GitHub dispatcher chooses the next queued customer and writes the
+inbox. A worker handles only that assignment. The first worker that commits an
+`in-progress.json` lock to the existing private `chatgpt-worker` branch owns the
+job; competing non-forced updates lose and must stand down.
 
-The dispatcher places one eligible customer in
-`private_automation/queue/generation/current-todo/assignment.json`. The single
-global lock is
-`private_automation/queue/generation/current-todo/in-progress.json`; do not
-create per-customer lock files. Its record contains:
+The lock contains `job_id`, `customer_key`, `worker_id`, a random UUID
+`lock_id`, `started_at_utc`, and a fixed `expires_at_utc`. Generate one worker
+invocation ID and lock ID, then save them in `evidence/run-state.json` before
+generation. A continuation may resume only when its checkpoint has the same
+job and lock IDs and the live lock still matches. A new chat without that
+checkpoint must not assume ownership of an existing lock.
 
-- `schema_version`
-- `job_id` and `customer_key`
-- `worker_id` and a random `lock_id`
-- `started_at_utc` and fixed `expires_at_utc`
+There are no claim epochs, heartbeats, lease-renewal files, or per-customer
+locks. The lock expires 12 hours after it starts. The public dispatcher removes
+an expired lock, returns that same job to `queued`, and republishes an inbox
+assignment. Workers do not clear or extend locks. A lock ID that is no longer
+the live lock cannot pass verification or complete a job.
 
-Read the live assignment and lock once at startup. If an unexpired lock exists
-for any job, stand down; only one customer may be processed at a time. If there
-is no lock, create the file with one non-forced update to the existing private
-branch. That update is the acquisition point. If it conflicts, reread the lock
-and assignment; do not rebase a competing lock write over another worker's
-lock. Save the lock ID with the run checkpoint and reuse it when continuing
-that same job.
+## Worker steps
 
-There are no claim epochs or periodic heartbeat writes in this protocol. The
-start timestamp and fixed expiry are sufficient for normal ownership. The
-worker may continue through ordinary tool retries without rereading every
-contract or repeating synthetic publication probes. It must still perform the
-skill's required candidate QA and verify the exact bytes it publishes.
+1. Read the live assignment and job record. If there is no `assigned` job, do
+   nothing. Do not choose from the full queue.
+2. Read `in-progress.json`. If a non-expired lock exists, stand down unless
+   this run has a saved checkpoint with the same `job_id` and `lock_id`.
+3. If no lock exists, create one lock file with a fresh UUID and commit it to
+   the existing private branch using a non-forced update. The successful
+   compare-and-swap is the acquisition point. If the update conflicts, reread
+   the inbox and lock; do not replay the losing write.
+4. Generate and QA the three candidates. Upload the three HTML candidates
+   first to `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. Continue
+   evidence creation and publication afterward so an interruption preserves
+   the useful HTML output. Before each publication stage and the public nonce,
+   confirm that the live assignment and unexpired lock still contain this
+   exact job ID and lock ID. If the lock has expired or changed, stop publishing.
+5. Publish the complete seven-day evidence manifest and files to the existing
+   private `temp` branch under `evidence/<job-id>/lock-<lock-id>/`.
+6. After both private commits succeed, update only the public
+   `worker-evidence-ready/signal.json` with a fresh random nonce. Then stop.
+   Do not inspect Actions, complete the job, remove the lock, or perform slot
+   handoff.
 
-## Finish or recover
+Use exact bytes for all uploads. For Git Data API uploads, base64-encode the
+raw bytes in the runtime and pass them directly to `create_blob` with
+`encoding: base64`. Check returned blob IDs, committed tree entries, byte
+sizes, and the non-forced ref update. Never put customer data in public
+commits or logs.
 
-Publish candidates and evidence only under the job and lock ID assigned to
-this run. Send the public nonce only after native QA passes and the private
-candidate and evidence commits are confirmed. The public verifier checks that
-the submitted lock ID still matches `in-progress.json`; only after successful
-verification does the dispatcher mark the job complete, remove the lock, and
-advance the inbox. A worker must not remove the lock or mark the job complete
-directly.
+## Dispatcher and verifier
 
-If the worker stops without finishing, the dispatcher may reclaim the lock
-only after `expires_at_utc`. It then clears the stale lock and makes the same
-job available again. A late run with an expired lock ID cannot complete or
-advance the queue. Do not extend the fixed expiry or delete another run's lock
-from a worker.
+The hourly public dispatcher first checks `in-progress.json`. A live lock keeps
+the inbox unchanged. An expired lock is removed and its same job is requeued;
+the dispatcher may then assign the oldest eligible queued job. If no lock and
+no assignment exist, it assigns one job. A pending assignment remains in the
+inbox until a worker acquires the global lock.
 
-An expired lock must be long enough to cover the maximum allowed worker run.
-The dispatcher owns the expiry duration and stale-lock recovery policy; the
-worker does not choose a shorter timeout to make the queue advance sooner.
+The public evidence verifier accepts a manifest only when its `job_id` and
+`lock_id` match both the current assignment and unexpired lock. It verifies all
+manifest digests, passing native QA, and all three candidate bytes. It then
+marks the job complete and removes the matching lock and assignment in one
+private-branch update. Successful verification triggers the dispatcher to
+publish the next assignment. The existing content-post Action handles the
+three-slot handoff.

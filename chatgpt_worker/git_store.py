@@ -14,15 +14,13 @@ from typing import Any, Callable
 from uuid import UUID
 
 from chatgpt_worker.queue import (
-    FINAL_FILES, QueueConflict, assert_current_claim, claim as claim_job, complete,
-    expire_claim, heartbeat as heartbeat_job, mark_handed_off, parse_time,
-    release_claim as release_claim_transition,
+    FINAL_FILES, QueueConflict, complete, make_lock, mark_handed_off, parse_time,
     reconcile_sources, reserve_handoff, timestamp,
 )
 
 
 CURRENT_TODO = PurePosixPath("private_automation/queue/generation/current-todo/assignment.json")
-HEARTBEAT_SIGNAL = PurePosixPath("private_automation/queue/generation/current-todo/heartbeat.json")
+IN_PROGRESS = PurePosixPath("private_automation/queue/generation/current-todo/in-progress.json")
 
 
 def _customer_key(job: dict[str, Any]) -> str:
@@ -127,6 +125,65 @@ class GitJobStore:
                 raise GitStoreError("Private generation job identity did not match its path.")
             return value
 
+    @staticmethod
+    def _assert_live_lock(checkout: Path, job_id: str, lock_id: str, now: datetime) -> dict[str, Any]:
+        try:
+            lock = json.loads(checkout.joinpath(*IN_PROGRESS.parts).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise QueueConflict("The current in-progress lock is missing or invalid.") from error
+        if (not isinstance(lock, dict) or lock.get("job_id") != job_id or lock.get("lock_id") != lock_id
+                or parse_time(lock.get("expires_at_utc")) <= now):
+            raise QueueConflict("The current in-progress lock does not match this worker or has expired.")
+        return lock
+
+    def _read_lock_for_job(self, job_id: str, lock_id: str,
+                           now: datetime | None = None) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory(prefix="chatgpt-worker-lock-read-") as temp:
+            checkout = self._clone(Path(temp), "repo")
+            return self._assert_live_lock(checkout, job_id, lock_id, now or datetime.now(timezone.utc))
+
+    def acquire_lock(self, job_id: str, worker_id: str, now: datetime | None = None,
+                     lock_id: str | None = None) -> dict[str, Any]:
+        """Create the single global lock on the existing branch; a rejected push loses."""
+        now = now or datetime.now(timezone.utc)
+        # The customer key is copied from the dispatcher-owned assignment.
+        for _ in range(self.retries):
+            with tempfile.TemporaryDirectory(prefix="chatgpt-worker-lock-acquire-") as temp:
+                checkout = self._clone(Path(temp), "repo")
+                base = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
+                assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
+                try:
+                    assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    raise QueueConflict("There is no valid current-todo assignment to lock.") from error
+                if assignment.get("status") != "assigned" or assignment.get("job_id") != job_id:
+                    raise QueueConflict("The current assignment does not match this job.")
+                try:
+                    job = json.loads(checkout.joinpath(*self._job_path(job_id).parts).read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    raise QueueConflict("The assigned job record is missing or invalid.") from error
+                if job.get("job_id") != job_id or job.get("status") != "assigned":
+                    raise QueueConflict("The assigned job record is no longer available.")
+                lock_path = checkout.joinpath(*IN_PROGRESS.parts)
+                if lock_path.exists():
+                    existing = json.loads(lock_path.read_text(encoding="utf-8"))
+                    if parse_time(existing.get("expires_at_utc")) > now:
+                        if (existing.get("job_id") == job_id and existing.get("worker_id") == worker_id
+                                and lock_id and existing.get("lock_id") == lock_id):
+                            return existing
+                        raise QueueConflict("Another worker already owns the global in-progress lock.")
+                    raise QueueConflict("The previous lock has expired; the dispatcher must recover it.")
+                customer_key = assignment.get("customer_key")
+                if not isinstance(customer_key, str) or not customer_key:
+                    raise QueueConflict("Current assignment has no customer key.")
+                lock = make_lock(job_id, customer_key, worker_id, now, lock_id)
+                lock_path.parent.mkdir(parents=True, exist_ok=True)
+                lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+                if self._push(checkout, base, [IN_PROGRESS], f"generation queue: start {job_id}"):
+                    return lock
+                # Reread. Never replay a losing lock write on top of another lock.
+        raise QueueConflict("Another worker advanced the queue before this lock could be acquired.")
+
     def read_completed_artifacts(self, job_id: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Read and reverify a completed result for an idempotent downstream handoff."""
         relative = self._job_path(job_id)
@@ -157,7 +214,7 @@ class GitJobStore:
 
     def update_job(self, job_id: str, transition: Callable[[dict[str, Any]], dict[str, Any]],
                    validate: Callable[[Path, dict[str, Any], dict[str, Any]], None] | None = None,
-                   clear_heartbeat: tuple[str, int, str] | None = None) -> dict[str, Any]:
+                   expected_lock_id: str | None = None) -> dict[str, Any]:
         """Apply a deterministic transition and commit it only if the read head wins CAS."""
         relative = self._job_path(job_id)
         last_error = ""
@@ -179,84 +236,31 @@ class GitJobStore:
                     return current
                 if validate is not None:
                     validate(checkout, current, updated)
-                path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                 changed_paths = [relative]
+                lock_path = checkout.joinpath(*IN_PROGRESS.parts)
                 assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
-                if assignment_path.is_file():
-                    try:
-                        assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
-                    except (OSError, json.JSONDecodeError) as error:
-                        raise GitStoreError("The current-todo assignment is invalid.") from error
-                    if (isinstance(assignment, dict) and assignment.get("job_id") == job_id
-                            and assignment.get("claim_epoch") == current.get("claim_epoch")):
-                        if updated.get("status") == "completed":
-                            assignment["status"] = "completed"
-                            assignment["completed_at_utc"] = updated.get("updated_at_utc")
-                            assignment["lease_expires_at_utc"] = None
-                        elif updated.get("claim") is None:
-                            last_attempt = updated.get("attempts", [])[-1] if updated.get("attempts") else {}
-                            assignment["status"] = (
-                                "released" if last_attempt.get("failure_category") == "operator_released"
-                                else "lease_expired" if updated.get("status") == "queued"
-                                else updated.get("status")
-                            )
-                            assignment["lease_expires_at_utc"] = None
-                            assignment["heartbeat_at_utc"] = None
-                        else:
-                            assignment["status"] = "assigned"
-                            assignment["lease_expires_at_utc"] = updated["claim"].get("lease_expires_at_utc")
-                            assignment["heartbeat_at_utc"] = updated["claim"].get("heartbeat_at_utc")
-                        assignment["job"] = updated
-                        assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                        changed_paths.append(CURRENT_TODO)
-                if clear_heartbeat is not None:
-                    expected_job_id, expected_epoch, expected_worker_id = clear_heartbeat
-                    heartbeat_path = checkout.joinpath(*HEARTBEAT_SIGNAL.parts)
-                    if heartbeat_path.is_file():
+                if expected_lock_id is not None:
+                    now = datetime.now(timezone.utc)
+                    lock = self._assert_live_lock(checkout, job_id, expected_lock_id, now)
+                    if updated.get("status") == "completed":
                         try:
-                            signal = json.loads(heartbeat_path.read_text(encoding="utf-8"))
+                            assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
                         except (OSError, json.JSONDecodeError) as error:
-                            raise GitStoreError("The current-todo heartbeat signal is invalid; refusing release.") from error
-                        if (isinstance(signal, dict) and signal.get("job_id") == expected_job_id
-                                and signal.get("claim_epoch") == expected_epoch
-                                and signal.get("worker_id") == expected_worker_id):
-                            heartbeat_path.unlink()
-                            changed_paths.append(HEARTBEAT_SIGNAL)
+                            raise QueueConflict("The current assignment is missing or invalid.") from error
+                        if assignment.get("job_id") != job_id:
+                            raise QueueConflict("The current assignment no longer matches this job.")
+                        lock_path.unlink()
+                        assignment_path.unlink()
+                        changed_paths.extend((IN_PROGRESS, CURRENT_TODO))
+                path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                 if self._push(checkout, base, changed_paths, f"generation queue: update job {job_id}"):
                     return updated
                 last_error = "Private queue branch advanced concurrently."
             # The temporary checkout is removed before retrying from a fresh remote snapshot.
         raise GitStoreError(f"Private queue update did not converge after {self.retries} attempts. {last_error}")
 
-    def release_claim(self, job_id: str, worker_id: str, epoch: int, reason: str,
-                      confirm_worker_stopped: bool, now: datetime | None = None) -> dict[str, Any]:
-        """Release an interrupted claim with a fenced private-branch update."""
-        if confirm_worker_stopped is not True:
-            raise ValueError("Confirm that the previous worker has stopped before releasing its claim")
-        now = now or datetime.now(timezone.utc)
-
-        def validate(checkout: Path, _current: dict[str, Any], _updated: dict[str, Any]) -> None:
-            assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
-            try:
-                assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as error:
-                raise QueueConflict("Current-todo assignment is missing or invalid; refusing release") from error
-            if (not isinstance(assignment, dict) or assignment.get("status") != "assigned"
-                    or assignment.get("job_id") != job_id or assignment.get("claim_epoch") != epoch
-                    or assignment.get("worker_id") != worker_id):
-                raise QueueConflict("Current-todo assignment does not match the requested claim; refusing release")
-
-        return self.update_job(
-            job_id,
-            lambda current: release_claim_transition(current, worker_id, now, epoch, reason),
-            validate=validate,
-            clear_heartbeat=(job_id, epoch, worker_id),
-        )
-
-    def dispatch_next(self, worker_id: str, now: datetime | None = None) -> dict[str, Any]:
-        """Atomically claim one customer and publish its current-todo assignment."""
-        if not worker_id.strip():
-            raise ValueError("worker_id is required")
+    def dispatch_next(self, now: datetime | None = None) -> dict[str, Any]:
+        """Publish one queued job to current-todo; workers acquire the global lock."""
         now = now or datetime.now(timezone.utc)
         last_error = ""
         jobs_dir = PurePosixPath("private_automation/queue/generation/jobs")
@@ -265,6 +269,16 @@ class GitJobStore:
                 checkout = self._clone(Path(temp), "repo")
                 base = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
                 assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
+                lock_path = checkout.joinpath(*IN_PROGRESS.parts)
+                if lock_path.is_file():
+                    try:
+                        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError) as error:
+                        raise GitStoreError("The in-progress lock is invalid; refusing dispatch.") from error
+                    if parse_time(lock["expires_at_utc"]) > now:
+                        return {"status": "busy", "job_id": lock.get("job_id"),
+                                "expires_at_utc": lock.get("expires_at_utc")}
+                    return {"status": "recovery_required", "job_id": lock.get("job_id")}
                 if assignment_path.exists():
                     try:
                         assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
@@ -272,11 +286,8 @@ class GitJobStore:
                         raise GitStoreError("The current-todo assignment is invalid; refusing to dispatch.") from error
                     if not isinstance(assignment, dict):
                         raise GitStoreError("The current-todo assignment must be an object.")
-                    if assignment.get("status") == "assigned" and assignment.get("lease_expires_at_utc"):
-                        if parse_time(assignment["lease_expires_at_utc"]) > now:
-                            return {"status": "busy", "job_id": assignment.get("job_id"),
-                                    "claim_epoch": assignment.get("claim_epoch"),
-                                    "lease_expires_at_utc": assignment.get("lease_expires_at_utc")}
+                    if assignment.get("status") == "assigned":
+                        return {"status": "assigned", "assignment": assignment}
 
                 directory = checkout.joinpath(*jobs_dir.parts)
                 jobs: list[dict[str, Any]] = []
@@ -290,16 +301,8 @@ class GitJobStore:
                             raise GitStoreError("A generation job does not match its record path.")
                         jobs.append(job)
 
-                active = [job for job in jobs if job.get("status") in {"claimed", "generating", "validating"}
-                          and job.get("claim") and parse_time(job["claim"]["lease_expires_at_utc"]) > now]
-                if active:
-                    return {"status": "busy", "job_id": active[0].get("job_id"),
-                            "claim_epoch": active[0].get("claim_epoch"),
-                            "lease_expires_at_utc": active[0]["claim"]["lease_expires_at_utc"]}
-
-                processed_customers = {_customer_key(job) for job in jobs
-                                       if job.get("status") in {"claimed", "generating", "validating", "completed"}}
-                candidates = [job for job in jobs if job.get("status") == "queued"
+                processed_customers = {_customer_key(job) for job in jobs if job.get("status") == "completed"}
+                candidates = [job for job in jobs if job.get("status") in {"queued", "assigned"}
                               and job.get("result") is None
                               and _customer_key(job) not in processed_customers]
                 candidates.sort(key=lambda job: (job.get("created_at_utc", ""), job.get("job_id", "")))
@@ -307,86 +310,25 @@ class GitJobStore:
                     return {"status": "empty", "queued": sum(job.get("status") == "queued" for job in jobs)}
 
                 selected = candidates[0]
-                claimed = claim_job(selected, worker_id, now)
-                job_path = jobs_dir / f"{claimed['job_id']}.json"
-                checkout.joinpath(*job_path.parts).write_text(
-                    json.dumps(claimed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                assigned = dict(selected)
+                assigned["status"] = "assigned"
+                assigned["updated_at_utc"] = timestamp(now)
+                job_path = jobs_dir / f"{assigned['job_id']}.json"
+                checkout.joinpath(*job_path.parts).write_text(json.dumps(assigned, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                 assignment = {
                     "schema_version": 1,
                     "status": "assigned",
-                    "job_id": claimed["job_id"],
-                    "claim_epoch": claimed["claim_epoch"],
-                    "worker_id": worker_id,
-                    "customer_key": _customer_key(claimed),
-                    "assigned_at_utc": claimed["claim"]["claimed_at_utc"],
-                    "heartbeat_at_utc": claimed["claim"]["heartbeat_at_utc"],
-                    "lease_expires_at_utc": claimed["claim"]["lease_expires_at_utc"],
-                    "job": claimed,
+                    "job_id": assigned["job_id"],
+                    "customer_key": _customer_key(assigned),
+                    "assigned_at_utc": timestamp(now),
+                    "job": assigned,
                 }
                 assignment_path.parent.mkdir(parents=True, exist_ok=True)
                 assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                heartbeat_path = checkout.joinpath(*HEARTBEAT_SIGNAL.parts)
-                changed_paths = [job_path, CURRENT_TODO]
-                if heartbeat_path.is_file():
-                    heartbeat_path.unlink()
-                    changed_paths.append(HEARTBEAT_SIGNAL)
-                if self._push(checkout, base, changed_paths,
-                              f"generation queue: assign {claimed['job_id']} epoch {claimed['claim_epoch']}"):
+                if self._push(checkout, base, [job_path, CURRENT_TODO], f"generation queue: assign {assigned['job_id']}"):
                     return {"status": "assigned", "assignment": assignment}
                 last_error = "Private queue advanced concurrently; assignment was recomputed from the latest head."
         raise GitStoreError(f"Queue dispatch did not converge after {self.retries} attempts. {last_error}")
-
-    def heartbeat_job(self, job_id: str, worker_id: str, epoch: int,
-                      now: datetime | None = None) -> dict[str, Any]:
-        return self.update_job(job_id, lambda current: heartbeat_job(current, worker_id,
-                             now or datetime.now(timezone.utc), epoch))
-
-    def apply_heartbeat_signal(self, now: datetime | None = None) -> dict[str, Any]:
-        """Apply a worker pulse only when it matches the live fenced assignment."""
-        now = now or datetime.now(timezone.utc)
-        with tempfile.TemporaryDirectory(prefix="chatgpt-worker-heartbeat-read-") as temp:
-            checkout = self._clone(Path(temp), "repo")
-            try:
-                signal = json.loads(checkout.joinpath(*HEARTBEAT_SIGNAL.parts).read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                return {"status": "no_signal"}
-            except (OSError, json.JSONDecodeError) as error:
-                raise GitStoreError("The current-todo heartbeat signal is invalid.") from error
-        if not isinstance(signal, dict) or signal.get("schema_version") != 1:
-            raise GitStoreError("The current-todo heartbeat signal has an unsupported schema.")
-        job_id = signal.get("job_id")
-        worker_id = signal.get("worker_id")
-        epoch = signal.get("claim_epoch")
-        pulse = signal.get("heartbeat_at_utc")
-        if not isinstance(job_id, str) or not isinstance(worker_id, str) or isinstance(epoch, bool) or not isinstance(epoch, int):
-            raise GitStoreError("The current-todo heartbeat signal is missing its claim identity.")
-        if not isinstance(pulse, str):
-            raise GitStoreError("The current-todo heartbeat signal is missing its timestamp.")
-        pulse_time = parse_time(pulse)
-        if (pulse_time - now).total_seconds() > 60 or (now - pulse_time).total_seconds() > 1200:
-            return {"status": "stale_signal", "job_id": job_id, "claim_epoch": epoch}
-
-        renewed = False
-
-        def apply(current: dict[str, Any]) -> dict[str, Any]:
-            nonlocal renewed
-            claim = current.get("claim") or {}
-            if current.get("job_id") != job_id or current.get("claim_epoch") != epoch or claim.get("worker_id") != worker_id:
-                raise QueueConflict("Heartbeat signal does not match the current job claim.")
-            last = parse_time(claim.get("heartbeat_at_utc"))
-            if pulse_time <= last:
-                return current
-            renewed = True
-            return heartbeat_job(current, worker_id, now, epoch)
-
-        try:
-            updated = self.update_job(job_id, apply)
-        except QueueConflict:
-            return {"status": "superseded", "job_id": job_id, "claim_epoch": epoch}
-        if renewed:
-            return {"status": "renewed", "job_id": job_id, "claim_epoch": epoch,
-                    "lease_expires_at_utc": updated["claim"]["lease_expires_at_utc"]}
-        return {"status": "already_applied", "job_id": job_id, "claim_epoch": epoch}
 
     def list_jobs(self) -> list[dict[str, Any]]:
         folder = PurePosixPath("private_automation/queue/generation/jobs")
@@ -449,123 +391,73 @@ class GitJobStore:
         raise GitStoreError(f"Private queue reconciliation did not converge. {last_error}")
 
     def recover_expired(self, now: datetime | None = None) -> dict[str, int]:
-        """Expire claims from one private-branch snapshot and clear stale locks.
-
-        A matching heartbeat mailbox pulse starts the 60-minute active lease,
-        even when the worker heartbeat Action has not yet persisted that pulse
-        to the job record. The branch update includes the job, inbox, and stale
-        heartbeat removal, so a concurrent worker heartbeat makes the
-        non-forced push fail and recovery is recomputed from the new head.
-        """
+        """Release an expired global lock and return its job to the queue."""
         now = now or datetime.now(timezone.utc)
-        jobs_dir = PurePosixPath("private_automation/queue/generation/jobs")
         last_error = ""
-
         for _ in range(self.retries):
-            with tempfile.TemporaryDirectory(prefix="chatgpt-worker-expire-") as temp:
+            with tempfile.TemporaryDirectory(prefix="chatgpt-worker-lock-recovery-") as temp:
                 checkout = self._clone(Path(temp), "repo")
                 base = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
-                jobs_path = checkout.joinpath(*jobs_dir.parts)
-                records: list[tuple[Path, dict[str, Any]]] = []
-                if jobs_path.exists():
-                    for path in sorted(jobs_path.glob("*.json")):
-                        try:
-                            job = json.loads(path.read_text(encoding="utf-8"))
-                        except (OSError, json.JSONDecodeError) as error:
-                            raise GitStoreError("A private generation job record is invalid; refusing lease recovery.") from error
-                        if not isinstance(job, dict) or job.get("job_id") != path.stem:
-                            raise GitStoreError("Private generation job identity did not match its path.")
-                        records.append((path, job))
-
-                heartbeat_path = checkout.joinpath(*HEARTBEAT_SIGNAL.parts)
-                signal: dict[str, Any] | None = None
-                if heartbeat_path.is_file():
-                    try:
-                        value = json.loads(heartbeat_path.read_text(encoding="utf-8"))
-                    except (OSError, json.JSONDecodeError):
-                        value = None
-                    if isinstance(value, dict) and value.get("schema_version") == 1:
-                        signal = value
-
+                lock_path = checkout.joinpath(*IN_PROGRESS.parts)
+                if not lock_path.is_file():
+                    return {"recovered": 0}
+                try:
+                    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    raise GitStoreError("The in-progress lock is invalid; refusing recovery.") from error
+                expires = parse_time(lock.get("expires_at_utc"))
+                if expires > now:
+                    return {"recovered": 0, "job_id": lock.get("job_id"), "status": "active"}
+                job_id = lock.get("job_id")
+                job_relative = self._job_path(job_id)
+                job_path = checkout.joinpath(*job_relative.parts)
+                try:
+                    job = json.loads(job_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    raise GitStoreError("Expired lock has no valid generation job.") from error
+                if job.get("status") == "assigned":
+                    job["status"] = "queued"
+                    job["updated_at_utc"] = timestamp(now)
+                    job_path.write_text(json.dumps(job, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                lock_path.unlink()
                 assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
-                assignment: dict[str, Any] | None = None
+                assignment_removed = False
                 if assignment_path.is_file():
-                    try:
-                        value = json.loads(assignment_path.read_text(encoding="utf-8"))
-                    except (OSError, json.JSONDecodeError) as error:
-                        raise GitStoreError("The current-todo assignment is invalid; refusing lease recovery.") from error
-                    if not isinstance(value, dict):
-                        raise GitStoreError("The current-todo assignment must be an object.")
-                    assignment = value
+                    assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
+                    if assignment.get("job_id") == job_id:
+                        assignment_path.unlink()
+                        assignment_removed = True
+                    else:
+                        raise GitStoreError("Expired lock does not match the current assignment; refusing recovery.")
+                changed = [job_relative, IN_PROGRESS]
+                if assignment_removed:
+                    changed.append(CURRENT_TODO)
+                if self._push(checkout, base, changed, f"generation queue: recover expired lock {job_id}"):
+                    return {"recovered": 1, "job_id": job_id}
+                last_error = "Private queue branch advanced while recovering the expired lock."
+        raise GitStoreError(f"Expired lock recovery did not converge. {last_error}")
 
-                changed_paths: list[PurePosixPath] = []
-                recovered = 0
-                assignment_changed = False
-                for path, job in records:
-                    claim = job.get("claim") if isinstance(job.get("claim"), dict) else None
-                    matching_pulse = None
-                    if (claim and isinstance(signal, dict)
-                            and signal.get("job_id") == job.get("job_id")
-                            and signal.get("claim_epoch") == job.get("claim_epoch")
-                            and signal.get("worker_id") == claim.get("worker_id")
-                            and isinstance(signal.get("heartbeat_at_utc"), str)):
-                        try:
-                            matching_pulse = signal["heartbeat_at_utc"]
-                            # Validate before using the mailbox as lease evidence.
-                            if parse_time(matching_pulse) > now + timedelta(seconds=60):
-                                matching_pulse = None
-                        except (TypeError, ValueError):
-                            matching_pulse = None
-
-                    updated = expire_claim(job, now, matching_pulse)
-                    if updated == job:
-                        continue
-
-                    path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                    changed_paths.append(PurePosixPath(path.relative_to(checkout).as_posix()))
-                    recovered += 1
-
-                    if (assignment is not None
-                            and assignment.get("job_id") == job.get("job_id")
-                            and assignment.get("claim_epoch") == job.get("claim_epoch")):
-                        assignment["status"] = "lease_expired"
-                        assignment["lease_expires_at_utc"] = None
-                        assignment["heartbeat_at_utc"] = None
-                        assignment["job"] = updated
-                        assignment_changed = True
-
-                    if matching_pulse is not None and signal is not None:
-                        heartbeat_path.unlink(missing_ok=True)
-                        changed_paths.append(HEARTBEAT_SIGNAL)
-
-                if not changed_paths:
-                    return {"recovered": 0, "total": len(records)}
-
-                if assignment is not None and assignment_changed:
-                    assignment_path.write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                    changed_paths.append(CURRENT_TODO)
-
-                if self._push(checkout, base, list(dict.fromkeys(changed_paths)),
-                              f"generation queue: recover {recovered} expired claim(s)"):
-                    return {"recovered": recovered, "total": len(records)}
-                last_error = "Private queue branch advanced during lease recovery; recomputing from the latest head."
-
-        raise GitStoreError(f"Lease recovery did not converge after {self.retries} attempts. {last_error}")
-
-    def complete_job(self, job_id: str, worker_id: str, epoch: int, result_record: dict[str, Any],
+    def complete_job(self, job_id: str, lock_id: str, result_record: dict[str, Any],
                      now: datetime | None = None) -> dict[str, Any]:
         def verify(checkout: Path, _current: dict[str, Any], updated: dict[str, Any]) -> None:
             self._verify_result_files(checkout, updated, result_record)
 
+        def transition(current: dict[str, Any]) -> dict[str, Any]:
+            if current.get("status") == "completed" and current.get("result") == result_record:
+                return current
+            lock = self._read_lock_for_job(job_id, lock_id, now)
+            return complete(current, lock, now or datetime.now(timezone.utc), result_record)
+
         return self.update_job(
             job_id,
-            lambda current: complete(current, worker_id, now or datetime.now(timezone.utc), epoch, result_record),
+            transition,
             verify,
+            expected_lock_id=lock_id,
         )
 
-    def publish_artifacts(self, job_id: str, worker_id: str, epoch: int, run_path: str,
+    def publish_artifacts(self, job_id: str, lock_id: str, run_path: str,
                           files: dict[str, bytes]) -> str:
-        """Persist exact output bytes while the same fenced claim is current.
+        """Persist exact output bytes while the same global in-progress lock is current.
 
         Artifact paths are immutable: a retry may confirm identical bytes but
         cannot replace a path already committed with different content.
@@ -600,7 +492,9 @@ class GitJobStore:
                 if job.get("result_slug") != relative_run.parts[1]:
                     raise QueueConflict("Result files must stay under this job's private results folder")
                 attempt_now = datetime.now(timezone.utc)
-                assert_current_claim(job, worker_id, attempt_now, epoch)
+                self._assert_live_lock(checkout, job_id, lock_id, attempt_now)
+                if relative_run.as_posix() != f"results/{job['result_slug']}/run-{job_id}-lock-{lock_id}":
+                    raise QueueConflict("Result path does not match the current job and lock.")
                 results_root = (checkout / "results").resolve()
                 site_dir = checkout / "results" / str(job.get("result_slug"))
                 if (checkout / "results").is_symlink() or site_dir.is_symlink():
@@ -635,9 +529,9 @@ class GitJobStore:
                               relative.as_posix())
                 self._git(checkout, "-c", "user.name=ChatGPT Worker Publisher", "-c",
                           "user.email=chatgpt-worker-publisher@users.noreply.github.com",
-                          "commit", "--quiet", "-m", f"generation artifacts: publish {job_id} epoch {epoch}")
+                          "commit", "--quiet", "-m", f"generation artifacts: publish {job_id} lock {lock_id}")
                 published_commit = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
-                assert_current_claim(job, worker_id, datetime.now(timezone.utc), epoch)
+                self._assert_live_lock(checkout, job_id, lock_id, datetime.now(timezone.utc))
                 pushed = self._git(checkout, "push", "origin", f"HEAD:refs/heads/{self.branch}", check=False)
                 if pushed.returncode == 0:
                     return published_commit
@@ -665,10 +559,17 @@ class GitJobStore:
         if not isinstance(result_record, dict):
             raise QueueConflict("Result record must be an object")
         run_path = PurePosixPath(str(result_record.get("run_path", "")))
+        lock_id = result_record.get("lock_id")
+        try:
+            UUID(lock_id)
+        except (TypeError, ValueError) as error:
+            raise QueueConflict("Result lock ID is invalid") from error
         if run_path.is_absolute() or ".." in run_path.parts or len(run_path.parts) < 3:
             raise QueueConflict("Result run_path is not a safe private results path")
         if run_path.parts[0] != "results" or run_path.parts[1] != job.get("result_slug"):
             raise QueueConflict("Result files must stay under this job's private results folder")
+        if run_path.as_posix() != f"results/{job.get('result_slug')}/run-{job.get('job_id')}-lock-{lock_id}":
+            raise QueueConflict("Result path does not match the completed job and lock")
         results_root = (checkout / "results").resolve()
         result_root = (checkout / "results" / str(job.get("result_slug"))).resolve()
         if ((checkout / "results").is_symlink()
@@ -704,9 +605,9 @@ class GitJobStore:
                 raise QueueConflict("Temporary QA evidence digest metadata is invalid")
             if not isinstance(temp, dict) or temp.get("branch") != "temp":
                 raise QueueConflict("Completed result has no private temp evidence reference")
-            expected_path = f"evidence/{job.get('job_id')}/epoch-{job.get('claim_epoch')}"
-            if temp.get("path") != expected_path:
-                raise QueueConflict("Temporary evidence path does not match the completed job epoch")
+            expected_path = f"evidence/{job.get('job_id')}/lock-{temp.get('lock_id')}"
+            if temp.get("lock_id") != lock_id or temp.get("path") != expected_path:
+                raise QueueConflict("Temporary evidence path does not match the completed job lock")
             if (not isinstance(temp.get("manifest_sha256"), str)
                     or not re.fullmatch(r"[a-f0-9]{64}", temp["manifest_sha256"])):
                 raise QueueConflict("Temporary evidence manifest digest is invalid")

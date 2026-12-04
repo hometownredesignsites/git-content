@@ -51,14 +51,13 @@ def validate_entry(root: Path, manifest_path: Path) -> tuple[Path, datetime]:
         raise PurgeError("A temp evidence manifest has an unsupported schema.")
     try:
         UUID(data["job_id"])
-        epoch = data["claim_epoch"]
+        lock_id = data["lock_id"]
+        UUID(lock_id)
     except (KeyError, ValueError, TypeError) as error:
         raise PurgeError("A temp evidence manifest has invalid identity fields.") from error
-    if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1:
-        raise PurgeError("A temp evidence manifest has an invalid claim epoch.")
-    base = root / "evidence" / data["job_id"] / f"epoch-{epoch}"
+    base = root / "evidence" / data["job_id"] / f"lock-{lock_id}"
     if manifest_path.resolve() != (base / "manifest.json").resolve():
-        raise PurgeError("A temp evidence manifest is outside its job and epoch path.")
+        raise PurgeError("A temp evidence manifest is outside its job and lock path.")
     created = parse_utc(data.get("created_at_utc"))
     expires = parse_utc(data.get("expires_at_utc"))
     if expires != created + timedelta(days=7):
@@ -70,7 +69,7 @@ def validate_entry(root: Path, manifest_path: Path) -> tuple[Path, datetime]:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             raise PurgeError("Evidence manifest file entries are invalid.")
         rel = Path(item["path"])
-        if rel.is_absolute() or ".." in rel.parts or rel.parts[:3] != ("evidence", data["job_id"], f"epoch-{epoch}"):
+        if rel.is_absolute() or ".." in rel.parts or rel.parts[:3] != ("evidence", data["job_id"], f"lock-{lock_id}"):
             raise PurgeError("Evidence manifest contains an unsafe path.")
         target = root / rel
         if target.is_symlink() or not target.is_file():
@@ -93,7 +92,7 @@ def purge(repo: Path, now: datetime | None = None) -> int:
     unexpected = [p.name for p in root.iterdir() if p.name != "evidence" and p.name != ".git"]
     if unexpected:
         raise PurgeError("The temp branch may contain only its evidence tree.")
-    manifests = sorted(evidence.glob("*/epoch-*/manifest.json")) if evidence.exists() else []
+    manifests = sorted(evidence.glob("*/lock-*/manifest.json")) if evidence.exists() else []
     expired: list[Path] = []
     for path in manifests:
         base, expiry = validate_entry(root, path)

@@ -19,10 +19,10 @@ sys.path.insert(0, str(ROOT))
 from chatgpt_worker.git_store import GitJobStore, GitStoreError  # noqa: E402
 from chatgpt_worker.queue import FINAL_FILES, QueueConflict  # noqa: E402
 from chatgpt_worker.scripts.purge_temp_evidence import PurgeError  # noqa: E402
-from chatgpt_worker.scripts.publish_result import (  # noqa: E402
-    candidate_results_from_report, normalize_candidate_entries, source_host,
-)
 from chatgpt_worker.scripts.verify_temp_evidence import verify as verify_evidence  # noqa: E402
+
+REQUIRED_CHECKS = {"exact_saved_bytes_and_static_requirements", "browser_viewport_and_interaction_matrix",
+                   "rendered_template_credits_absent"}
 
 
 def read_json(path: Path) -> dict:
@@ -35,26 +35,62 @@ def read_json(path: Path) -> dict:
     return value
 
 
+def source_host(value: str) -> str:
+    parsed = urlsplit(value if "://" in value else "https://" + value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise QueueConflict("QA source URL is invalid.")
+    return parsed.hostname.lower().removeprefix("www.")
+
+
+def qa_candidates(report: dict) -> dict[str, dict]:
+    raw = report.get("candidate_results")
+    if report.get("finished_checks") is not True or not isinstance(raw, list):
+        raise QueueConflict("Native QA is missing its completed candidate results.")
+    found: dict[str, dict] = {}
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise QueueConflict("Native QA candidate result is invalid.")
+        slot = entry.get("slot_id", entry.get("template", entry.get("slot")))
+        if slot not in FINAL_FILES or slot in found:
+            raise QueueConflict("Native QA must identify Forty, Landed, and Story exactly once.")
+        if (entry.get("status") != "PASS" or entry.get("static_check_status") != "PASS"
+                or entry.get("failures") != [] or entry.get("static_errors") != []):
+            raise QueueConflict(f"Native QA did not pass for {slot}.")
+        viewports = entry.get("viewports")
+        if (not isinstance(viewports, list)
+                or {item.get("name") for item in viewports if isinstance(item, dict)} != {"desktop", "tablet", "mobile"}
+                or any(item.get("status") != "PASS" or item.get("errors") != []
+                       for item in viewports if isinstance(item, dict))):
+            raise QueueConflict(f"Native QA viewport results are incomplete for {slot}.")
+        checks = entry.get("checks")
+        passing = {item.get("name") for item in checks if isinstance(item, dict) and item.get("status") == "PASS"} if isinstance(checks, list) else set()
+        if not REQUIRED_CHECKS.issubset(passing):
+            raise QueueConflict(f"Native QA is missing a required passing check for {slot}.")
+        found[slot] = entry
+    if set(found) != set(FINAL_FILES):
+        raise QueueConflict("Native QA must include all three candidates.")
+    return found
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-root", required=True, type=Path)
     parser.add_argument("--evidence-root", required=True, type=Path)
     parser.add_argument("--job-id", required=True)
-    parser.add_argument("--claim-epoch", required=True, type=int)
-    parser.add_argument("--worker-id", required=True)
+    parser.add_argument("--lock-id", required=True)
     parser.add_argument("--expected-manifest-sha256", required=True)
     args = parser.parse_args()
     try:
-        verify_evidence(args.private_root, args.evidence_root, args.job_id, args.claim_epoch,
-                        args.worker_id, expected_manifest_sha256=args.expected_manifest_sha256)
+        verify_evidence(args.private_root, args.evidence_root, args.job_id, args.lock_id,
+                        expected_manifest_sha256=args.expected_manifest_sha256)
         private_job_path = args.private_root / "private_automation/queue/generation/jobs" / f"{args.job_id}.json"
         job = read_json(private_job_path)
         row = job.get("row") if isinstance(job.get("row"), dict) else {}
-        qa_path = args.evidence_root / "evidence" / args.job_id / f"epoch-{args.claim_epoch}" / "native-qa.json"
+        qa_path = args.evidence_root / "evidence" / args.job_id / f"lock-{args.lock_id}" / "native-qa.json"
         qa_bytes = qa_path.read_bytes()
         qa = read_json(qa_path)
-        if qa.get("job_id") != args.job_id or qa.get("claim_epoch") != args.claim_epoch:
-            raise QueueConflict("Native QA provenance does not match the active claim.")
+        if qa.get("job_id") != args.job_id or qa.get("lock_id") != args.lock_id:
+            raise QueueConflict("Native QA provenance does not match the current lock.")
         if qa.get("native_qa_status") != "PASS":
             raise QueueConflict("Native QA did not pass.")
         expected_url = str(row.get("website", "")).strip()
@@ -62,17 +98,12 @@ def main() -> int:
         if not expected_url or not isinstance(source_url, str) or source_host(expected_url) != source_host(source_url):
             raise QueueConflict("Native QA source does not match the queued customer website.")
 
-        if "candidate_results" in qa:
-            candidates = candidate_results_from_report(qa)
-        elif "candidates" in qa:
-            candidates = normalize_candidate_entries(qa.get("candidates"))
-        else:
-            raise QueueConflict("Native QA is missing candidate digest records.")
+        candidates = qa_candidates(qa)
 
         result_slug = job.get("result_slug")
         if not isinstance(result_slug, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", result_slug):
             raise QueueConflict("The queued result slug is invalid.")
-        run_path = f"results/{result_slug}/run-{args.job_id}-epoch-{args.claim_epoch}"
+        run_path = f"results/{result_slug}/run-{args.job_id}-lock-{args.lock_id}"
         candidate_records = {}
         for slot, filename in FINAL_FILES.items():
             entry = candidates.get(slot)
@@ -92,7 +123,7 @@ def main() -> int:
             candidate_records[slot] = {"filename": filename, "bytes": len(payload), "sha256": digest,
                                        "qa_status": "PASS"}
 
-        evidence_base = args.evidence_root / "evidence" / args.job_id / f"epoch-{args.claim_epoch}"
+        evidence_base = args.evidence_root / "evidence" / args.job_id / f"lock-{args.lock_id}"
         manifest_bytes = (evidence_base / "manifest.json").read_bytes()
         manifest = json.loads(manifest_bytes)
         created = manifest["created_at_utc"]
@@ -105,6 +136,7 @@ def main() -> int:
                                 check=True, capture_output=True, text=True).stdout.strip()
         result = {
             "run_path": run_path,
+            "lock_id": args.lock_id,
             "qa_status": "PASS",
             "evidence_policy": "private_temp_branch_7d",
             "artifact_commit": commit,
@@ -112,7 +144,8 @@ def main() -> int:
                             "sha256": hashlib.sha256(qa_bytes).hexdigest()},
             "evidence_temp": {
                 "branch": "temp",
-                "path": f"evidence/{args.job_id}/epoch-{args.claim_epoch}",
+                "path": f"evidence/{args.job_id}/lock-{args.lock_id}",
+                "lock_id": args.lock_id,
                 "created_at_utc": created,
                 "expires_at_utc": expires,
                 "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
@@ -121,10 +154,9 @@ def main() -> int:
             },
             "candidates": candidate_records,
         }
-        completed = store.complete_job(args.job_id, args.worker_id, args.claim_epoch, result,
-                                       datetime.now(timezone.utc))
+        completed = store.complete_job(args.job_id, args.lock_id, result, datetime.now(timezone.utc))
         print(json.dumps({"status": "completed", "job_id": args.job_id,
-                          "claim_epoch": args.claim_epoch, "handoff": completed["handoff"]["status"]}, sort_keys=True))
+                          "lock_id": args.lock_id, "handoff": completed["handoff"]["status"]}, sort_keys=True))
         return 0
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError,
             QueueConflict, PurgeError, GitStoreError) as error:
