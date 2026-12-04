@@ -49,9 +49,7 @@ jobs:
           token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
           fetch-depth: 0
 
-      - name: Recover expired leases and assign at most one job
-        env:
-          WORKER_ID: github-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Recover an expired lock and publish one inbox assignment
         shell: bash
         run: |
           set -euo pipefail
@@ -65,4 +63,4 @@ jobs:
           export GIT_CONFIG_VALUE_0="$auth_header"
           unset auth_header
           python chatgpt_worker/scripts/queue_manager.py recover-expired
-          python chatgpt_worker/scripts/queue_manager.py claim-next --worker-id "$WORKER_ID"
+          python chatgpt_worker/scripts/queue_manager.py dispatch-next
