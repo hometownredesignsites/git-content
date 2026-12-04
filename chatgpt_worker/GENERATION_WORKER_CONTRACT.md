@@ -70,6 +70,16 @@ Candidate generation remains in the ChatGPT session. The worker must have
 permission to upload files to private results, private `temp`, and the public
 nonce-only signal branch.
 
+### Ownership protocol selector
+
+Read the live assignment before acting. If it contains
+`lock_protocol: "in-progress-file-v1"`, follow the skill's
+`references/worker-lock-protocol.md`; the epoch and heartbeat rules below are
+inactive for that assignment. If it has no protocol marker and contains
+`claim_epoch`, it remains a legacy assignment and the existing epoch/heartbeat
+rules below still apply. Never mix protocols. The simplified mode is not active
+until the dispatcher and private queue schema publish its marker.
+
 Each worker account checks the shared assignment once daily at its staggered
 schedule time. Use the exact `job_id`, `claim_epoch`, and `worker_id` in the
 current assignment. Do not claim a different job. The initial claim has a

@@ -18,7 +18,7 @@ The checkpoint and output directory are local to the runtime that created them; 
 
 For source-present forms, also include focused `contact-desktop.png` and `contact-mobile.png` screenshots under each candidate's evidence directory. Omit these two files when the source has no contact form.
 
-For queue-worker publication, the evidence tree is staged only in the single existing private `git-content-private:temp` branch, under `evidence/<job-id>/epoch-<claim-epoch>/`. Reuse this branch for every run; do not create per-run evidence branches. Its `manifest.json` uses schema version 1 and records the exact job ID and epoch, creation and seven-day expiry timestamps, and every payload file's byte count and SHA-256. Every `files[].path` must be repository-root-relative and include the full prefix `evidence/<job-id>/epoch-<claim-epoch>/`, followed by the path within that evidence directory. For example: `evidence/<job-id>/epoch-<claim-epoch>/native-qa.json`. Do not use paths relative only to the evidence directory. List payload files only; do not list `manifest.json` inside its own `files` array. A weekly public `git-content` Action prunes expired entries and rewrites only this dedicated branch. The temp branch is a retention transport; it is not `content-post`, not the durable results branch, and not a GitHub Actions artifact. Branch rewriting removes expired data from reachable history but may not immediately reclaim GitHub's unreachable objects.
+For legacy queue-worker publication, stage evidence only on the existing private `git-content-private:temp` branch under `evidence/<job-id>/epoch-<claim-epoch>/`. Reuse this branch for every run; do not create per-run evidence branches. The legacy `manifest.json` records the exact job ID and epoch, creation and seven-day expiry timestamps, and every payload file's byte count and SHA-256. Its `files[].path` values are repository-root-relative and include the full prefix `evidence/<job-id>/epoch-<claim-epoch>/`. The simplified `in-progress-file-v1` mode uses `evidence/<job-id>/lock-<lock-id>/` and records `lock_id` instead of `claim_epoch`; this format is inactive until the private schema and verifier support it and the live assignment advertises the mode. Do not publish a lock-mode manifest before that migration. List payload files only; do not list `manifest.json` inside its own `files` array. A weekly public `git-content` Action prunes expired entries and rewrites only this dedicated branch. The temp branch is a retention transport; it is not `content-post`, not the durable results branch, and not a GitHub Actions artifact. Branch rewriting removes expired data from reachable history but may not immediately reclaim GitHub's unreachable objects.
 
 ```text
 website-poc-output/
@@ -49,7 +49,7 @@ Only list files that were actually written and verified. Use the user's requeste
 Record:
 
 - `schema_version`, `run_id`, `created_at`, `source_url`, `runtime_profile: "chatgpt_native"`, and `native_qa_status` (`PASS`, `FAIL`, `PARTIAL`, or `BLOCKED`).
-- For a queue-worker invocation, the exact supplied `job_id` and integer `claim_epoch`. Preserve these as provenance fields; do not derive them from the run ID or change them during retries. Standalone skill runs without queue context may omit them.
+- For a legacy queue-worker assignment, the exact supplied `job_id` and integer `claim_epoch`. For the simplified lock protocol, use the exact `job_id` and `lock_id` from the live lock. Preserve whichever identifiers the active protocol supplies; do not derive or change them during retries. Standalone skill runs without queue context may omit them.
 - One candidate entry per template with final path, byte count, SHA-256, static check results, browser/version when available, desktop/tablet/mobile measurements, interaction results, desktop/mobile viewport screenshots, focused contact-section screenshots when a source form exists, failures, and repairs.
 - Session capability results for Python, Playwright, Chromium, exact-byte rendering, viewport control, screenshot capture, and screenshot pixel inspection.
 - `image_content_status: "UNVERIFIED"` with a short reason when images could not be inspected. This is informational and not a candidate blocking check.
@@ -57,7 +57,12 @@ Record:
 
 Each check reports `PASS`, `FAIL`, `BLOCKED`, or `UNVERIFIED`, a short result, and evidence such as a selector, measured value, file path, or runtime error. Do not include official-suite fields or claim repository validator execution.
 
-### Queue publisher compatibility
+### Legacy queue publisher compatibility
+
+The current scheduled publisher validates the epoch-based shape below. It
+remains authoritative until the private job/assignment schemas and public
+verifier are migrated to accept `lock_id` manifests. Do not use this shape to
+signal a simplified lock-mode run.
 
 For every queue-worker run, use this exact top-level and per-candidate shape in `native-qa.json`; the scheduled worker's GitHub publisher validates this record before writing, and the local publisher validator uses the same contract. Retain the fuller measurements and evidence alongside these fields:
 

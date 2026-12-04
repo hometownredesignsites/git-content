@@ -11,11 +11,19 @@ GitHub app.
 The public dispatcher checks the queue hourly and publishes at most one active
 assignment to `current-todo`; successful verification also triggers it
 immediately to publish the next assignment. Any worker account may pick it up.
-The first account to start wins by writing a fresh heartbeat; other accounts
-must stand down while that heartbeat is fresh. The assignment has a 36-hour
-pickup lease. A matching heartbeat starts a 60-minute active inactivity
-window; the public dispatcher expires and reclaims the job after 60 minutes
-without a newer matching pulse.
+
+Protocol selector: if the live assignment contains
+`lock_protocol: "in-progress-file-v1"`, use the single global lock procedure
+in `skills/website-poc-generator/references/worker-lock-protocol.md` and skip
+the epoch/heartbeat steps below. If it has no marker and contains
+`claim_epoch`, keep using the legacy heartbeat procedure below. The dispatcher
+must publish the marker before any worker switches protocols.
+
+For legacy assignments, the first account to start wins by writing a fresh
+heartbeat; other accounts must stand down while that heartbeat is fresh. The
+assignment has a 36-hour pickup lease. A matching heartbeat starts a 60-minute
+active inactivity window; the public dispatcher expires and reclaims the job
+after 60 minutes without a newer matching pulse.
 
 ## Task instructions
 
