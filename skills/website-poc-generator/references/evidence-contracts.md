@@ -17,13 +17,21 @@ Save these standalone documents at the output root:
 - `evidence/run-state.json` as a resumable local checkpoint.
 
 The checkpoint records the current `job_id`, `lock_id`, local output path,
-phase, candidate hashes, and completed checks. A continuation can reuse it only
-if those job and lock IDs still match the live private inbox and
-`current-todo/in-progress.json`. A new chat without the same local checkpoint
-starts fresh and does not assume ownership of an existing lock.
+last completed phase, each candidate's path/byte count/SHA-256, publication
+status, and QA status at candidate-and-viewport granularity. For every check
+unit, record its check IDs, candidate digest, viewport (when applicable),
+status (`PASS`, `FAIL`, `BLOCKED`, or `INTERRUPTED`), result/evidence paths,
+and completion time. For a harness or upload error, also record the error type,
+message, relevant traceback or tool response, expected/actual blob IDs where
+applicable, and the next recovery action. Keep completed results when a later
+unit fails; a checkpoint records progress and never upgrades incomplete work
+to PASS. A continuation can reuse it only if those job and lock IDs still
+match the live private inbox and `current-todo/in-progress.json`. A new chat
+without the same local checkpoint starts fresh and does not assume ownership
+of an existing lock.
 
-For queue work, publish the HTML candidates first to the assigned private
-results path:
+For queue work, publish the HTML candidates immediately after the minimum
+pre-upload gate, before full browser QA, to the assigned private results path:
 
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
@@ -39,12 +47,16 @@ days later. The weekly public Action prunes expired entries from the existing
 public repository.
 
 Use exact-byte Git Data API publication: read runtime files as bytes, encode
-those bytes as base64 in the runtime, and pass the value to `create_blob` with
-`encoding: base64`. Do not print encoded payloads in chat. Confirm returned
-Git blob IDs, committed tree entries, byte sizes, and the successful
-non-forced update to the existing ref. Publish candidates first, evidence
-second, then the public random nonce. An incomplete or uncertain private
-publication means withhold the nonce and preserve the exact checkpoint.
+those same bytes as base64 in the runtime, and pass the value to `create_blob`
+with `encoding: base64`. Compute the expected Git blob ID from the raw bytes
+and confirm the returned blob ID, committed tree entry, byte sizes, and the
+successful non-forced update to the existing ref. If a returned ID mismatches,
+do not include it in a tree or advance the ref; record expected/actual IDs,
+recompute from the saved file bytes, correct the request, and retry that file
+once. Do not print encoded payloads in chat. Publish candidates first,
+complete and checkpoint full QA, publish evidence second, then send the public
+random nonce. An incomplete or uncertain private publication means withhold
+the nonce and preserve the exact checkpoint.
 
 ## `native-qa.json`
 

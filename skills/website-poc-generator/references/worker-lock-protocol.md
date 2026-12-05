@@ -40,12 +40,16 @@ the live lock cannot pass verification or complete a job.
    the existing private branch using a non-forced update. The successful
    compare-and-swap is the acquisition point. If the update conflicts, reread
    the inbox and lock; do not replay the losing write.
-4. Generate and QA the three candidates. Upload the three HTML candidates
-   first to `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. Continue
-   evidence creation and publication afterward so an interruption preserves
-   the useful HTML output. Before each publication stage and the public nonce,
-   confirm that the live assignment and unexpired lock still contain this
-   exact job ID and lock ID. If the lock has expired or changed, stop publishing.
+4. Generate all three candidates, save and re-read their exact bytes, then run
+   the minimum pre-upload gate defined in the skill. Upload the three HTML
+   candidates to `results/<result_slug>/run-<job-id>-lock-<lock-id>/` as soon
+   as that gate passes; full browser QA is the next phase. This provisional
+   checkpoint preserves useful HTML if a later QA, evidence, or tool call is
+   interrupted. It is not a passing QA result. Continue full QA from saved
+   bytes, checkpointing each candidate and viewport/check group. Before each
+   publication stage and the public nonce, confirm that the live assignment
+   and unexpired lock still contain this exact job ID and lock ID. If the lock
+   has expired or changed, stop publishing.
 5. Publish the complete seven-day evidence manifest and files to the existing
    private `temp` branch under `evidence/<job-id>/lock-<lock-id>/`.
 6. After both private commits succeed, update only the public
@@ -53,11 +57,17 @@ the live lock cannot pass verification or complete a job.
    Do not inspect Actions, complete the job, remove the lock, or perform slot
    handoff.
 
-Use exact bytes for all uploads. For Git Data API uploads, base64-encode the
-raw bytes in the runtime and pass them directly to `create_blob` with
-`encoding: base64`. Check returned blob IDs, committed tree entries, byte
-sizes, and the non-forced ref update. Never put customer data in public
-commits or logs.
+Use exact bytes for all uploads. For Git Data API uploads, read the saved file
+as raw bytes, compute its SHA-256, byte count, and expected Git blob ID, then
+base64-encode those same bytes in the runtime and pass them directly to
+`create_blob` with `encoding: base64`. If the returned blob ID differs, do not
+add that blob to a tree or advance the ref. Record the path, expected and
+actual IDs, byte count, SHA-256, and tool response; reread the same saved file,
+recompute the payload, correct the request, and retry that file once. If it
+still mismatches, leave the incomplete candidate ref unchanged, continue
+independent QA, and report the precise failure. Check returned blob IDs,
+committed tree entries, byte sizes, and the non-forced ref update. Never put
+customer data in public commits or logs.
 
 ## Dispatcher and verifier
 
