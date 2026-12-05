@@ -49,7 +49,7 @@ jobs:
           token: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
           fetch-depth: 0
 
-      - name: Recover an expired lock and publish one inbox assignment
+      - name: Publish one inbox assignment or report its lock state
         shell: bash
         run: |
           set -euo pipefail
@@ -62,5 +62,4 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="$auth_header"
           unset auth_header
-          python chatgpt_worker/scripts/queue_manager.py recover-expired
           python chatgpt_worker/scripts/queue_manager.py dispatch-next

@@ -19,10 +19,13 @@ Workers serialize through one global
 `lock_id` and a 90-minute expiry using a non-forced update to the existing
 private branch. It also records the customer name and worker account display
 name/email when available. The same account can resume its own live lock using
-that exact `lock_id`; another account stands down. A competing write loses. No per-customer locks,
-claim epochs, heartbeat files, or periodic renewals exist. The dispatcher
-removes expired locks and returns the same job to `queued`; workers do not
-clear or extend locks. A verified completion removes the lock and assignment
+that exact `lock_id`; a different account stands down while it is unexpired.
+After expiry, any worker may atomically replace the lock for the same
+still-assigned job, using a new UUID `lock_id` and a non-forced update.
+Concurrent attempts race on the private branch; the first update wins and the
+others reread the winning lock. The dispatcher leaves expired locks and
+assignments in place. No per-customer locks, claim epochs, heartbeat files, or
+periodic renewals exist. A verified completion removes the lock and assignment
 with the completed job update.
 
 The record schemas are in the private repository at
@@ -32,8 +35,9 @@ and [`STAGGERED_DAILY_WORKER_TASK.md`](STAGGERED_DAILY_WORKER_TASK.md).
 
 ## Public Actions
 
-- `generation-queue-dispatch.yml` imports opted-in work, recovers an expired
-  global lock, and assigns at most one queued customer.
+- `generation-queue-dispatch.yml` imports opted-in work, preserves the current
+  inbox when a lock exists (including an expired reclaimable lock), and assigns
+  at most one queued customer when the inbox and lock are empty.
 - `purge-private-worker-evidence.yml` verifies nonce-triggered evidence and
   candidate publication, completes the job, clears the active lock/inbox, and
   purges expired evidence weekly from the existing private `temp` branch.
@@ -54,7 +58,6 @@ lock through the connected GitHub integration, not by choosing a job locally.
 
 ```sh
 python chatgpt_worker/scripts/queue_manager.py reconcile-intake
-python chatgpt_worker/scripts/queue_manager.py recover-expired
 python chatgpt_worker/scripts/queue_manager.py dispatch-next
 python chatgpt_worker/scripts/queue_manager.py list
 python chatgpt_worker/scripts/queue_manager.py acquire-lock --job-id JOB_UUID --worker-id WORKER_UUID
@@ -65,8 +68,8 @@ The worker publishes the three candidates first to
 seven-day evidence package to `temp` under
 `evidence/<job-id>/lock-<lock-id>/`. The public verifier checks the same
 current lock, every evidence digest, native QA, and candidate bytes before
-completing the job. It is the only component that removes the current lock
-after success.
+completing the job. Workers may replace only expired locks using a fresh lock
+ID; the verifier removes the current lock after successful completion.
 
 The weekly retention Action rewrites only the dedicated `temp` branch to prune
 expired evidence. This removes expired data from reachable branch history;

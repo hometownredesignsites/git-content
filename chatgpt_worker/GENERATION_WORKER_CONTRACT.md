@@ -17,21 +17,33 @@ the future. The lock contains `job_id`, `customer_key`, `worker_id`, UUID
 and `expires_at_utc`. Use `null` for account details the runtime does not
 expose; never guess them.
 
-There are no epochs, heartbeat files, periodic renewals, per-customer locks,
-or worker-side recovery commands. The public dispatcher removes an expired
-lock and returns that job to `queued`. Expiry is a hard 90-minute limit, not
-proof the prior process stopped; an expired worker must stop publishing as
-soon as it sees the lock is no longer current. The worker never clears or
-extends the lock. The verifier checks the live `job_id` and `lock_id`, then marks the job
-complete and removes the matching lock and inbox assignment in one update.
+There are no epochs, heartbeat files, periodic renewals, or per-customer
+locks. The lock expires 90 minutes after it starts. Expiry is the point at
+which another worker may reclaim the same assigned job; it is not proof the
+prior process stopped. A worker may replace an expired lock only when the
+current inbox and job record still identify that same assigned job. It writes
+a fresh lock with a new UUID and commits it to the existing private branch
+with a non-forced update. The first replacement update wins; concurrent
+workers reread the winning lock. If another unexpired lock won, they stand
+down; if the original expired lock remains on the same assignment, they rebuild
+from the latest branch head and retry with a fresh lock ID. Never replay a
+stale commit. The expired lock is never
+reused, extended, or manually deleted. Once replaced, the old `lock_id` no
+longer authorizes publication or completion. The public dispatcher leaves an
+expired lock and its assignment in place for a worker to reclaim. The verifier
+checks the live `job_id` and `lock_id`, then marks the job complete and removes
+the matching lock and inbox assignment in one update.
 
 Every run saves its job ID, lock ID, output directory, candidate digests, and
 completed phases in `evidence/run-state.json`. A retry by the same account may
 resume its unexpired lock when its email matches the lock, or when email is
 unavailable and its display name matches. Reuse the exact `lock_id` and
-continue from saved work. Do not replace the lock or start a second invocation
-in that account while its first invocation is still running. Other accounts
-must stand down.
+continue from saved work. If the lock expired, acquire a fresh lock ID for the
+same still-assigned job; never adopt the old ID. Do not replace a live lock or
+start a second invocation in that account while its first invocation is still
+running. If a replacement update conflicts, reread the inbox and lock; retry
+only if the same expired lock still matches the same assigned job. Other
+accounts must stand down while a lock is unexpired.
 
 ## Candidate production and publication
 

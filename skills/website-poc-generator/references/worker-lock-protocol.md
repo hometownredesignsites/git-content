@@ -17,16 +17,23 @@ never guess them. Generate one worker invocation ID and lock ID, then save
 them in `evidence/run-state.json` before generation. A retry by the same
 account may resume its unexpired lock when its email matches, or when email is
 unavailable and its display name matches. Reuse the exact lock ID. Never
-rewrite or remove the lock, and never start overlapping work in the same
-account. Other accounts stand down.
+rewrite or remove a live lock, and never start overlapping work in the same
+account. Other accounts stand down while the lock is unexpired.
 
 There are no claim epochs, heartbeats, lease-renewal files, or per-customer
 locks. The lock expires 90 minutes after it starts. This is a hard processing
-limit, not proof the old process stopped. When the lock is no longer current,
-the worker must stop publishing immediately. The public dispatcher removes an
-expired lock, returns that same job to `queued`, and republishes an inbox
-assignment. Workers do not clear or extend locks. A lock ID that is no longer
-the live lock cannot pass verification or complete a job.
+limit, not proof the old process stopped. If it is expired and the live
+assignment and job record still identify that same job as `assigned`, any
+worker may reclaim it by replacing the lock with a fresh UUID and a new
+90-minute expiry. Commit the replacement to the existing private branch using
+a non-forced update. That branch update is the atomic winner selection: if
+another worker or the dispatcher advances the branch first, reread the live
+assignment and lock, then continue only if the new lock matches this worker;
+otherwise stand down. Never reuse or manually delete an expired lock. Once the
+replacement is committed, the old lock ID immediately loses publication and
+completion authority. The dispatcher leaves an expired lock and assignment
+in place so a worker can reclaim directly. A worker must stop publishing as
+soon as its own lock is no longer current.
 
 ## Worker steps
 
@@ -35,11 +42,16 @@ the live lock cannot pass verification or complete a job.
 2. Read `in-progress.json`. If an unexpired lock matches this job and the
    worker email matches this account (or the display name matches when email is
    unavailable), resume with that exact `lock_id`. Do not rewrite it or start
-   overlapping work in this account. If another account owns it, stand down.
-3. If no lock exists, create one lock file with a fresh UUID and commit it to
-   the existing private branch using a non-forced update. The successful
+   overlapping work in this account. If another account owns an unexpired
+   lock, stand down. If an expired lock exists, verify that it names this same
+   still-assigned job, create a replacement with a fresh UUID (different from
+   the expired ID), and commit it with a non-forced update. If no lock exists,
+   create the initial lock with a fresh UUID. In either case, the successful
    compare-and-swap is the acquisition point. If the update conflicts, reread
-   the inbox and lock; do not replay the losing write.
+   the inbox and lock. If another unexpired lock won, stand down. If the same
+   expired lock remains for the same assigned job, rebuild the commit from the
+   latest branch head with a fresh lock ID and retry; never replay a stale
+   commit unchanged.
 4. Generate all three candidates, save and re-read their exact bytes, then run
    the minimum pre-upload gate defined in the skill. Upload the three HTML
    candidates to `results/<result_slug>/run-<job-id>-lock-<lock-id>/` as soon
@@ -71,11 +83,12 @@ customer data in public commits or logs.
 
 ## Dispatcher and verifier
 
-The hourly public dispatcher first checks `in-progress.json`. A live lock keeps
-the inbox unchanged. An expired lock is removed and its same job is requeued;
-the dispatcher may then assign the oldest eligible queued job. If no lock and
-no assignment exist, it assigns one job. A pending assignment remains in the
-inbox until a worker acquires the global lock.
+The hourly public dispatcher first checks `in-progress.json`. Any lock keeps
+the current inbox unchanged. If the lock is expired, the dispatcher reports it
+as reclaimable and leaves the lock, assignment, and assigned job unchanged; a
+worker can replace it directly. If no lock and no assignment exist, the
+dispatcher assigns one job. A pending assignment remains in the inbox until a
+worker acquires or reclaims the global lock.
 
 The public evidence verifier accepts a manifest only when its `job_id` and
 `lock_id` match both the current assignment and unexpired lock. It verifies all

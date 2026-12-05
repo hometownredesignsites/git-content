@@ -16,12 +16,20 @@ verification. Workers never poll the full queue or choose a customer.
 3. Read `current-todo/in-progress.json`. If an unexpired lock exists for the
    same job and its worker email matches this account (or, when email is
    unavailable, its display name matches), resume with that exact `lock_id`.
-   Do not rewrite the lock or start overlapping work in this account. If the
-   lock belongs to another account, stand down. If no lock exists, create one
-   with a fresh UUID `lock_id`, invocation ID, customer name, worker display
-   name/email (use `null` when unavailable), start time, and 90-minute expiry.
-   Commit it to the existing private branch with a non-forced update. If another
-   update wins, reread and stand down.
+   Do not rewrite the lock or start overlapping work in this account. If an
+   unexpired lock belongs to another account, stand down. If no lock exists,
+   create one with a fresh UUID `lock_id`, invocation ID, customer name, worker
+   display name/email (use `null` when unavailable), start time, and 90-minute
+   expiry. If an expired lock exists for this same assigned job, replace it
+   with a fresh lock ID and start time; never reuse the expired ID. Commit the
+   new lock to the existing private branch with a non-forced update. This
+   compare-and-swap is the reclaim point: if the update conflicts, reread the
+   assignment and lock. If another unexpired lock won, resume only if it is
+   this account's exact invocation; otherwise stand down. If the original
+   expired lock remains on the same assigned job, rebuild from the latest
+   branch head using a fresh lock ID and retry. Never replay a stale commit. If
+   the expired lock names a different job from the live assignment, stop and
+   report inconsistent queue state.
 4. Process only the assigned job. Do not claim another job or edit queue/job
    completion state.
 5. Follow the skill to create Forty, Landed, and Story, run static and
@@ -42,10 +50,11 @@ verification. Workers never poll the full queue or choose a customer.
 
 Save the live job ID, lock ID, output path, candidate hashes, and completed
 phases in `evidence/run-state.json`. A retry by the same account may continue
-its live lock using the same `lock_id`. If the lock expires, the dispatcher
-removes it and returns the job to the queue; reread the new inbox and use the
-new lock for the new run. Stop publishing as soon as the current lock is no
-longer live; the 90-minute expiry is a hard processing limit.
+its live lock using the same `lock_id`. Any worker may reclaim the same
+assigned job after expiry by atomically replacing the lock with a fresh UUID;
+the dispatcher does not need to clear it or republish the assignment. The old
+lock ID is fenced immediately. Stop publishing as soon as the current lock is
+no longer live; the 90-minute expiry is a hard processing limit.
 
 If a transient tool interruption occurs, preserve finished work and continue
 from the checkpoint. Publish the HTML candidates before the larger evidence

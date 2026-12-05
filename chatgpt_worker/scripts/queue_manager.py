@@ -35,7 +35,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--branch", default="chatgpt-worker")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("reconcile-intake", help="Import opted-in private source jobs idempotently")
-    sub.add_parser("recover-expired", help="Return an expired global lock's job to the queue")
     sub.add_parser("list", help="List queue state without customer fields")
     sub.add_parser("dispatch-next", help="Publish the next queued job to current-todo")
     lock = sub.add_parser("acquire-lock", help="Acquire the single current-todo lock")
@@ -57,8 +56,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "reconcile-intake":
             result = store.reconcile_intake()
-        elif args.command == "recover-expired":
-            result = store.recover_expired(datetime.now(timezone.utc))
         elif args.command == "dispatch-next":
             result = store.dispatch_next(datetime.now(timezone.utc))
         elif args.command == "acquire-lock":

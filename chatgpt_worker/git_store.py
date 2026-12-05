@@ -145,7 +145,7 @@ class GitJobStore:
     def acquire_lock(self, job_id: str, worker_id: str, now: datetime | None = None,
                      lock_id: str | None = None, worker_display_name: str | None = None,
                      worker_email: str | None = None) -> dict[str, Any]:
-        """Create the single global lock on the existing branch; a rejected push loses."""
+        """Acquire or atomically reclaim the single global lock on the existing branch."""
         now = now or datetime.now(timezone.utc)
         # The customer key is copied from the dispatcher-owned assignment.
         for _ in range(self.retries):
@@ -166,9 +166,17 @@ class GitJobStore:
                 if job.get("job_id") != job_id or job.get("status") != "assigned":
                     raise QueueConflict("The assigned job record is no longer available.")
                 lock_path = checkout.joinpath(*IN_PROGRESS.parts)
+                reclaiming_expired = False
+                requested_lock_id = lock_id
                 if lock_path.exists():
                     existing = json.loads(lock_path.read_text(encoding="utf-8"))
-                    if parse_time(existing.get("expires_at_utc")) > now:
+                    if not isinstance(existing, dict):
+                        raise QueueConflict("The current in-progress lock is invalid.")
+                    try:
+                        expires = parse_time(existing.get("expires_at_utc"))
+                    except (AttributeError, TypeError, ValueError) as error:
+                        raise QueueConflict("The current in-progress lock has an invalid expiry.") from error
+                    if expires > now:
                         existing_email = existing.get("worker_email")
                         same_account = bool(
                             (worker_email and isinstance(existing_email, str)
@@ -182,7 +190,12 @@ class GitJobStore:
                                 and (existing.get("worker_id") == worker_id or same_account)):
                             return existing
                         raise QueueConflict("Another worker already owns the global in-progress lock.")
-                    raise QueueConflict("The previous lock has expired; the dispatcher must recover it.")
+                    if existing.get("job_id") != job_id:
+                        raise QueueConflict("The expired global lock does not match the current assigned job.")
+                    reclaiming_expired = True
+                    # A new owner gets a new fencing token, never the expired ID.
+                    if requested_lock_id == existing.get("lock_id"):
+                        requested_lock_id = None
                 customer_key = assignment.get("customer_key")
                 if not isinstance(customer_key, str) or not customer_key:
                     raise QueueConflict("Current assignment has no customer key.")
@@ -192,13 +205,14 @@ class GitJobStore:
                                  or assigned_row.get("name") or customer_key)
                 if not isinstance(customer_name, str) or not customer_name.strip():
                     customer_name = customer_key
-                lock = make_lock(job_id, customer_key, customer_name.strip(), worker_id, now, lock_id,
+                lock = make_lock(job_id, customer_key, customer_name.strip(), worker_id, now, requested_lock_id,
                                  worker_display_name, worker_email)
                 lock_path.parent.mkdir(parents=True, exist_ok=True)
                 lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
-                if self._push(checkout, base, [IN_PROGRESS], f"generation queue: start {job_id}"):
+                action = "reclaim expired lock" if reclaiming_expired else "start"
+                if self._push(checkout, base, [IN_PROGRESS], f"generation queue: {action} {job_id}"):
                     return lock
-                # Reread. Never replay a losing lock write on top of another lock.
+                # Re-clone after a lost non-forced update and inspect the winner.
         raise QueueConflict("Another worker advanced the queue before this lock could be acquired.")
 
     def read_completed_artifacts(self, job_id: str) -> tuple[dict[str, Any], dict[str, bytes]]:
@@ -277,7 +291,7 @@ class GitJobStore:
         raise GitStoreError(f"Private queue update did not converge after {self.retries} attempts. {last_error}")
 
     def dispatch_next(self, now: datetime | None = None) -> dict[str, Any]:
-        """Publish one queued job to current-todo; workers acquire the global lock."""
+        """Publish one queued job, or report an existing active/reclaimable lock."""
         now = now or datetime.now(timezone.utc)
         last_error = ""
         jobs_dir = PurePosixPath("private_automation/queue/generation/jobs")
@@ -292,10 +306,17 @@ class GitJobStore:
                         lock = json.loads(lock_path.read_text(encoding="utf-8"))
                     except (OSError, json.JSONDecodeError) as error:
                         raise GitStoreError("The in-progress lock is invalid; refusing dispatch.") from error
-                    if parse_time(lock["expires_at_utc"]) > now:
+                    if not isinstance(lock, dict):
+                        raise GitStoreError("The in-progress lock is invalid; refusing dispatch.")
+                    try:
+                        expires = parse_time(lock.get("expires_at_utc"))
+                    except (AttributeError, TypeError, ValueError) as error:
+                        raise GitStoreError("The in-progress lock expiry is invalid; refusing dispatch.") from error
+                    if expires > now:
                         return {"status": "busy", "job_id": lock.get("job_id"),
                                 "expires_at_utc": lock.get("expires_at_utc")}
-                    return {"status": "recovery_required", "job_id": lock.get("job_id")}
+                    return {"status": "expired_reclaimable", "job_id": lock.get("job_id"),
+                            "expires_at_utc": lock.get("expires_at_utc")}
                 if assignment_path.exists():
                     try:
                         assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
@@ -406,53 +427,6 @@ class GitJobStore:
                     return stats
                 last_error = "Private queue branch advanced during reconciliation."
         raise GitStoreError(f"Private queue reconciliation did not converge. {last_error}")
-
-    def recover_expired(self, now: datetime | None = None) -> dict[str, int]:
-        """Release an expired global lock and return its job to the queue."""
-        now = now or datetime.now(timezone.utc)
-        last_error = ""
-        for _ in range(self.retries):
-            with tempfile.TemporaryDirectory(prefix="chatgpt-worker-lock-recovery-") as temp:
-                checkout = self._clone(Path(temp), "repo")
-                base = self._git(checkout, "rev-parse", "HEAD").stdout.strip()
-                lock_path = checkout.joinpath(*IN_PROGRESS.parts)
-                if not lock_path.is_file():
-                    return {"recovered": 0}
-                try:
-                    lock = json.loads(lock_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError) as error:
-                    raise GitStoreError("The in-progress lock is invalid; refusing recovery.") from error
-                expires = parse_time(lock.get("expires_at_utc"))
-                if expires > now:
-                    return {"recovered": 0, "job_id": lock.get("job_id"), "status": "active"}
-                job_id = lock.get("job_id")
-                job_relative = self._job_path(job_id)
-                job_path = checkout.joinpath(*job_relative.parts)
-                try:
-                    job = json.loads(job_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError) as error:
-                    raise GitStoreError("Expired lock has no valid generation job.") from error
-                if job.get("status") == "assigned":
-                    job["status"] = "queued"
-                    job["updated_at_utc"] = timestamp(now)
-                    job_path.write_text(json.dumps(job, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                lock_path.unlink()
-                assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
-                assignment_removed = False
-                if assignment_path.is_file():
-                    assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
-                    if assignment.get("job_id") == job_id:
-                        assignment_path.unlink()
-                        assignment_removed = True
-                    else:
-                        raise GitStoreError("Expired lock does not match the current assignment; refusing recovery.")
-                changed = [job_relative, IN_PROGRESS]
-                if assignment_removed:
-                    changed.append(CURRENT_TODO)
-                if self._push(checkout, base, changed, f"generation queue: recover expired lock {job_id}"):
-                    return {"recovered": 1, "job_id": job_id}
-                last_error = "Private queue branch advanced while recovering the expired lock."
-        raise GitStoreError(f"Expired lock recovery did not converge. {last_error}")
 
     def complete_job(self, job_id: str, lock_id: str, result_record: dict[str, Any],
                      now: datetime | None = None) -> dict[str, Any]:
