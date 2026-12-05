@@ -78,16 +78,20 @@ screenshots, failures, and repairs. Record Python, Playwright, Chromium,
 rendering, byte-integrity, and screenshot capabilities actually used.
 
 Keep `native-qa.json` compact enough to pass as one GitHub tool argument. Do
-not treat a payload's character count alone as a transfer failure. If the
-GitHub tool explicitly rejects the argument as too large, minify the JSON
-without dropping fields; if it is still too large, move full per-template
-check details into `evidence/qa-forty.json`, `evidence/qa-landed.json`, and
-`evidence/qa-story.json`. Keep `native-qa.json` as the verifier-facing summary
-with all required identity fields, `native_qa_status`, each candidate's
-filename/size/SHA-256, and paths to the three detailed reports. Include the
-sidecars in the manifest and publish the compact summary and each sidecar as
-separate exact-byte blobs. Do not print base64 or stop merely because the
-encoded string is long; use the actual tool response to diagnose a limit.
+not treat a payload's character count alone as a transfer failure. First
+minify JSON without dropping fields. If the full report cannot be placed into
+one tool call without truncation or unsafe manual relay, proactively split
+the detail before uploading; an explicit tool rejection is not required. Keep
+`native-qa.json` as the verifier-facing summary with all required identity
+fields, `native_qa_status`, each candidate's filename/size/SHA-256, and paths
+to detailed reports. Put full per-template check details in
+`evidence/qa-forty.json`, `evidence/qa-landed.json`, and
+`evidence/qa-story.json`. If any sidecar is also too large to pass safely,
+split it by check group into smaller JSON files. Preserve all QA data; do not
+drop fields to fit. Include every sidecar in the manifest and publish the
+summary and sidecars as separate exact-byte blobs. Do not print base64 or stop
+merely because the encoded string is long; make each payload small enough to
+transfer, then verify it normally.
 
 Set `image_content_status` to `UNVERIFIED` with a short reason when image
 pixels were unavailable. This is informational: it does not block otherwise

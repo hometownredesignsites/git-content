@@ -85,11 +85,14 @@ manifest-listed file and requires a matching passing `native-qa.json`, but
 does not require screenshot files. Publish the remaining candidate-matched QA
 and text evidence so this optional binary artifact cannot block completion.
 Keep `native-qa.json` compact enough for the GitHub tool argument. Do not
-stop based on character count alone. If the tool explicitly rejects it as too
-large, minify without dropping fields; if needed, move detailed per-candidate
-checks to manifest-listed `qa-forty.json`, `qa-landed.json`, and
-`qa-story.json` sidecars, and keep the summary's identity, passing status,
-candidate digests, and sidecar paths.
+stop based on character count alone. Minify without dropping fields. If the
+full report cannot be placed into one tool call without truncation or unsafe
+manual relay, proactively split detailed per-candidate checks into
+manifest-listed `qa-forty.json`, `qa-landed.json`, and `qa-story.json`
+sidecars; do not wait for an explicit tool rejection. If a sidecar is still
+too large to pass safely, split it by check group. Keep the summary's
+identity, passing status, candidate digests, and sidecar paths, and preserve
+all QA data across the files.
 If candidate publication succeeds but evidence publication is interrupted,
 preserve the candidates and resume only the missing evidence stage from the
 same live lock.
