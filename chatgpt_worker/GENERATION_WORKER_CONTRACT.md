@@ -11,20 +11,27 @@ and does not search or claim from the full queue.
 There is exactly one global lock:
 `private_automation/queue/generation/current-todo/in-progress.json`.
 The first worker to add that file with a successful non-forced update owns the
-assigned job. Other workers stand down while its fixed 12-hour expiry is in
+assigned job. Other workers stand down while its fixed 90-minute expiry is in
 the future. The lock contains `job_id`, `customer_key`, `worker_id`, UUID
-`lock_id`, `started_at_utc`, and `expires_at_utc`.
+`lock_id`, customer name, worker display name, worker email, `started_at_utc`,
+and `expires_at_utc`. Use `null` for account details the runtime does not
+expose; never guess them.
 
 There are no epochs, heartbeat files, periodic renewals, per-customer locks,
 or worker-side recovery commands. The public dispatcher removes an expired
-lock and returns that job to `queued`. The worker never clears or extends the
-lock. The verifier checks the live `job_id` and `lock_id`, then marks the job
+lock and returns that job to `queued`. Expiry is a hard 90-minute limit, not
+proof the prior process stopped; an expired worker must stop publishing as
+soon as it sees the lock is no longer current. The worker never clears or
+extends the lock. The verifier checks the live `job_id` and `lock_id`, then marks the job
 complete and removes the matching lock and inbox assignment in one update.
 
 Every run saves its job ID, lock ID, output directory, candidate digests, and
-completed phases in `evidence/run-state.json`. Resume an existing local run
-only when that checkpoint matches the current assignment and lock. A fresh
-chat without that checkpoint does not own an existing lock.
+completed phases in `evidence/run-state.json`. A retry by the same account may
+resume its unexpired lock when its email matches the lock, or when email is
+unavailable and its display name matches. Reuse the exact `lock_id` and
+continue from saved work. Do not replace the lock or start a second invocation
+in that account while its first invocation is still running. Other accounts
+must stand down.
 
 ## Candidate production and publication
 

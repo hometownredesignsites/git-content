@@ -143,7 +143,8 @@ class GitJobStore:
             return self._assert_live_lock(checkout, job_id, lock_id, now or datetime.now(timezone.utc))
 
     def acquire_lock(self, job_id: str, worker_id: str, now: datetime | None = None,
-                     lock_id: str | None = None) -> dict[str, Any]:
+                     lock_id: str | None = None, worker_display_name: str | None = None,
+                     worker_email: str | None = None) -> dict[str, Any]:
         """Create the single global lock on the existing branch; a rejected push loses."""
         now = now or datetime.now(timezone.utc)
         # The customer key is copied from the dispatcher-owned assignment.
@@ -168,15 +169,31 @@ class GitJobStore:
                 if lock_path.exists():
                     existing = json.loads(lock_path.read_text(encoding="utf-8"))
                     if parse_time(existing.get("expires_at_utc")) > now:
-                        if (existing.get("job_id") == job_id and existing.get("worker_id") == worker_id
-                                and lock_id and existing.get("lock_id") == lock_id):
+                        existing_email = existing.get("worker_email")
+                        same_account = bool(
+                            (worker_email and isinstance(existing_email, str)
+                             and existing_email.casefold() == worker_email.casefold())
+                            or (not existing_email and worker_display_name
+                                and isinstance(existing.get("worker_display_name"), str)
+                                and existing["worker_display_name"].casefold() == worker_display_name.casefold())
+                        )
+                        if (existing.get("job_id") == job_id and lock_id
+                                and existing.get("lock_id") == lock_id
+                                and (existing.get("worker_id") == worker_id or same_account)):
                             return existing
                         raise QueueConflict("Another worker already owns the global in-progress lock.")
                     raise QueueConflict("The previous lock has expired; the dispatcher must recover it.")
                 customer_key = assignment.get("customer_key")
                 if not isinstance(customer_key, str) or not customer_key:
                     raise QueueConflict("Current assignment has no customer key.")
-                lock = make_lock(job_id, customer_key, worker_id, now, lock_id)
+                assigned_job = assignment.get("job") if isinstance(assignment.get("job"), dict) else job
+                assigned_row = assigned_job.get("row") if isinstance(assigned_job.get("row"), dict) else {}
+                customer_name = (assigned_row.get("business") or assigned_row.get("company")
+                                 or assigned_row.get("name") or customer_key)
+                if not isinstance(customer_name, str) or not customer_name.strip():
+                    customer_name = customer_key
+                lock = make_lock(job_id, customer_key, customer_name.strip(), worker_id, now, lock_id,
+                                 worker_display_name, worker_email)
                 lock_path.parent.mkdir(parents=True, exist_ok=True)
                 lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
                 if self._push(checkout, base, [IN_PROGRESS], f"generation queue: start {job_id}"):

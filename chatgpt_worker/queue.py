@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 
-LOCK_TTL = timedelta(hours=12)
+LOCK_TTL = timedelta(minutes=90)
 JOB_NAMESPACE = "https://github.com/hometownredesignsites/git-content-private/chatgpt-worker/"
 FINAL_FILES = {"forty": "candidate-forty.html", "landed": "candidate-landed.html", "story": "candidate-story.html"}
 
@@ -67,15 +67,18 @@ def reconcile_sources(source_jobs: list[dict[str, Any]], existing: dict[str, dic
     return current, {"created": created, "ignored": ignored, "total": len(current)}
 
 
-def make_lock(job_id: str, customer_key: str, worker_id: str, now: datetime,
-              lock_id: str | None = None) -> dict[str, Any]:
+def make_lock(job_id: str, customer_key: str, customer_name: str, worker_id: str, now: datetime,
+              lock_id: str | None = None, worker_display_name: str | None = None,
+              worker_email: str | None = None) -> dict[str, Any]:
     UUID(job_id)
     UUID(lock_id) if lock_id else None
-    if not customer_key or not worker_id:
-        raise ValueError("customer_key and worker_id are required")
+    if not customer_key or not customer_name or not worker_id:
+        raise ValueError("customer_key, customer_name, and worker_id are required")
     return {
         "schema_version": 1, "job_id": job_id, "customer_key": customer_key,
+        "customer_name": customer_name,
         "worker_id": worker_id, "lock_id": lock_id or str(uuid4()),
+        "worker_display_name": worker_display_name, "worker_email": worker_email,
         "started_at_utc": timestamp(now), "expires_at_utc": timestamp(now + LOCK_TTL),
     }
 

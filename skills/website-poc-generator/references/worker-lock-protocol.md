@@ -10,16 +10,21 @@ inbox. A worker handles only that assignment. The first worker that commits an
 `in-progress.json` lock to the existing private `chatgpt-worker` branch owns the
 job; competing non-forced updates lose and must stand down.
 
-The lock contains `job_id`, `customer_key`, `worker_id`, a random UUID
-`lock_id`, `started_at_utc`, and a fixed `expires_at_utc`. Generate one worker
-invocation ID and lock ID, then save them in `evidence/run-state.json` before
-generation. A continuation may resume only when its checkpoint has the same
-job and lock IDs and the live lock still matches. A new chat without that
-checkpoint must not assume ownership of an existing lock.
+The lock contains `job_id`, `customer_key`, customer name, `worker_id`, worker
+display name and email, a random UUID `lock_id`, `started_at_utc`, and a fixed
+`expires_at_utc`. Use `null` for account details the runtime does not expose;
+never guess them. Generate one worker invocation ID and lock ID, then save
+them in `evidence/run-state.json` before generation. A retry by the same
+account may resume its unexpired lock when its email matches, or when email is
+unavailable and its display name matches. Reuse the exact lock ID. Never
+rewrite or remove the lock, and never start overlapping work in the same
+account. Other accounts stand down.
 
 There are no claim epochs, heartbeats, lease-renewal files, or per-customer
-locks. The lock expires 12 hours after it starts. The public dispatcher removes
-an expired lock, returns that same job to `queued`, and republishes an inbox
+locks. The lock expires 90 minutes after it starts. This is a hard processing
+limit, not proof the old process stopped. When the lock is no longer current,
+the worker must stop publishing immediately. The public dispatcher removes an
+expired lock, returns that same job to `queued`, and republishes an inbox
 assignment. Workers do not clear or extend locks. A lock ID that is no longer
 the live lock cannot pass verification or complete a job.
 
@@ -27,8 +32,10 @@ the live lock cannot pass verification or complete a job.
 
 1. Read the live assignment and job record. If there is no `assigned` job, do
    nothing. Do not choose from the full queue.
-2. Read `in-progress.json`. If a non-expired lock exists, stand down unless
-   this run has a saved checkpoint with the same `job_id` and `lock_id`.
+2. Read `in-progress.json`. If an unexpired lock matches this job and the
+   worker email matches this account (or the display name matches when email is
+   unavailable), resume with that exact `lock_id`. Do not rewrite it or start
+   overlapping work in this account. If another account owns it, stand down.
 3. If no lock exists, create one lock file with a fresh UUID and commit it to
    the existing private branch using a non-forced update. The successful
    compare-and-swap is the acquisition point. If the update conflicts, reread
