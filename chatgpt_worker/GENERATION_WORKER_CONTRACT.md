@@ -71,28 +71,36 @@ relative to the repository root, byte counts, SHA-256 digests, creation time,
 and an expiry exactly seven days later. Do not include the manifest in its own
 file list. Reuse the existing `temp` branch; never create per-run branches.
 
-Use exact-byte publication. Read each runtime file as bytes, base64-encode in
-the runtime, decode locally and confirm byte equality, then pass the encoded
-value directly to GitHub `create_blob` with `encoding: base64`. Verify returned
-Git blob IDs, committed tree entries, byte sizes, and the non-forced update of
-the existing ref. On a blob-ID mismatch, checkpoint `retry_pending`, rebuild
-the request from the saved bytes, and perform one corrected retry before
-reporting failure. Do not repeat an unchanged request or switch to lossy text
-writes. If a screenshot cannot be passed exactly to the GitHub operation
-after the retry, keep it local and mark it `local_only` in `native-qa.json` and
-`index.md`; omit it from the manifest. The verifier validates every
-manifest-listed file and requires a matching passing `native-qa.json`, but
-does not require screenshot files. Publish the remaining candidate-matched QA
-and text evidence so this optional binary artifact cannot block completion.
-Keep `native-qa.json` compact enough for the GitHub tool argument. Do not
-stop based on character count alone. If the tool explicitly rejects it as too
-large, minify without dropping fields; if needed, move detailed per-candidate
-checks to manifest-listed `qa-forty.json`, `qa-landed.json`, and
-`qa-story.json` sidecars, and keep the summary's identity, passing status,
-candidate digests, and sidecar paths.
-If candidate publication succeeds but evidence publication is interrupted,
-preserve the candidates and resume only the missing evidence stage from the
-same live lock.
+For every file, compute the byte count and SHA-256 needed by QA or the
+manifest, base64-encode its bytes, and call GitHub `create_blob` with
+`encoding: base64`. On a successful response, use the returned blob SHA in
+the tree. Do not compute or compare a second Git blob SHA and do not read the
+remote file back. The public verifier is the single authority for checking
+uploaded bytes against the QA report and manifest. Retry once only when a
+write call returns an error or no blob SHA; do not retry a successful call
+because its returned SHA differs from a local Git blob calculation. Do not
+print base64 in chat. If a screenshot cannot be passed to the GitHub
+operation, keep it local, mark it `local_only` in `native-qa.json` and
+`index.md`, and omit it from the manifest; screenshot files are not required
+by the verifier. Keep all verifier-required candidate results inline in
+`native-qa.json`; do not move them to sidecars. After successful private
+candidate and evidence ref updates, send the nonce. The verifier checks the
+full QA report, every manifest-listed evidence digest, and exact candidate
+bytes, then either completes the job or leaves it incomplete for automatic
+lock-expiry recovery. The worker does not perform duplicate remote readback
+or inspect the Action run. If candidate publication succeeds but evidence
+publication is interrupted, preserve candidates and resume only the missing
+evidence stage under the same live lock.
+
+The verifier requires `native-qa.json` to contain `finished_checks: true`,
+matching `job_id` and `lock_id`, the queued `source_url`, and
+`native_qa_status: "PASS"`. Its `candidate_results` must identify Forty,
+Landed, and Story exactly once; each must have passing static checks, empty
+failure lists, passing desktop/tablet/mobile results, and the required check
+IDs `exact_saved_bytes_and_static_requirements`,
+`browser_viewport_and_interaction_matrix`, and
+`rendered_template_credits_absent`. Keep this complete report in
+`native-qa.json`; do not replace candidate results with sidecars.
 
 Only after both private publications succeed, update only
 `git-content:worker-evidence-ready/signal.json` on its existing branch with a

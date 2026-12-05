@@ -62,9 +62,21 @@ Mark an inaccessible prior local run `INCOMPLETE / NOT RESUMABLE`; after acquiri
 
 For resilience to cell timeouts, separate generation, static validation, and browser QA into bounded batches. Generate and save one candidate at a time, then verify its saved bytes before proceeding. Prefer one candidate and one viewport/check group per cell; never combine all candidates, all viewports, repairs, and evidence packaging into one long cell. Save each check result and screenshot immediately and checkpoint before the next unit. Use `try/finally` for browser closure and checkpoint only after the associated output has been verified. A failure in one unit must not discard results already saved for other candidates or viewports.
 
-### Git blob identity mismatch recovery
+### GitHub publication response handling
 
-For each upload, read a candidate/evidence file once as raw bytes and derive the byte count, SHA-256, Git blob ID, and base64 request payload from that same immutable byte array. Strictly decode the base64 locally and assert the decoded bytes equal the raw bytes before calling GitHub. Compute the expected Git blob ID using Git's blob object preimage (`blob <byte-count>\0<raw-bytes>`) hashed with SHA-1. If `create_blob` returns a different ID, do not add that blob to a tree or advance the branch. Record path, attempt number, status, expected and returned IDs, byte count, SHA-256, base64 character count, and the complete non-sensitive tool error in `evidence/run-state.json`. Set the file state to `retry_pending`, reread the saved file, recompute all values and the base64 payload, verify the local round trip again, and perform the one corrected retry. A first mismatch is not a final failure until the retry is attempted; if a tool limit interrupts it, preserve `retry_pending` and resume that file under the still-valid assignment and lock. If the second result still mismatches, leave the incomplete ref unchanged, preserve successful blobs and local work, continue independent QA, and report both attempts and the exact mismatch. Never switch to UTF-8 text mode, print base64, or declare the candidate checkpoint published until the returned blob IDs, tree entries, and non-forced ref update agree.
+For each file, compute the byte count and SHA-256 needed by QA or the
+manifest, base64-encode the raw bytes, and call `create_blob` with
+`encoding: base64`. If the call succeeds and returns a blob SHA, use that SHA
+in the tree and continue; do not calculate a separate Git blob SHA, compare
+it with the returned value, or read the file back. The public verifier checks
+the actual committed bytes against the local SHA-256 values in the QA report
+and manifest. If `create_blob` returns an error or no SHA, record the exact
+tool response and make one corrected retry. Only an explicit tool error is a
+reason to stop an upload; a difference from a locally calculated Git SHA is
+not. After successful tree, commit, and non-forced ref-update responses, send
+the nonce. Read refs again only after a conflict or ambiguous timeout, to
+determine whether an update already succeeded or to rebuild from the latest
+head. Never print base64 in chat.
 
 If a completed capability check establishes that Python or Chromium is unavailable, continue only the work that the remaining capabilities support. If files can still be written, generate and deliver them with unsupported exact-byte or browser checks marked BLOCKED and an appropriate PARTIAL/BLOCKED status; do not infer a pass. If the analysis service itself transiently errors, use the recovery procedure above before deciding that a capability is unavailable. If output storage is blocked, stop before source research and generation. Never infer a browser pass from HTML source or screenshots from another session.
 

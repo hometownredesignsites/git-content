@@ -26,7 +26,7 @@ Use the following compact sequence. Open linked references at the phase where th
 
 ### 0. Preflight and execution profile
 
-This skill targets an unattended ChatGPT session. Before source research, create a fresh writable output directory and perform one marker write/read/delete. Check Python and available Chromium/Playwright once, then continue with the run. In queue mode, follow [the single-lock workflow](references/worker-lock-protocol.md); no synthetic GitHub upload preflight is required. Use the connected GitHub integration to publish actual files as exact base64 Git blobs and verify their returned blob IDs, committed tree entries, and non-forced ref updates. Before each `create_blob` call, round-trip the generated base64 locally (`base64.b64decode(payload, validate=True) == raw_bytes`) and derive the expected Git blob ID, byte count, SHA-256, and payload from that same saved-byte snapshot. If the returned ID differs, keep the file immutable, record the mismatch and set that file's checkpoint to `retry_pending`; reread the file, rebuild and round-trip the payload, and perform the one allowed corrected retry while the same publication attempt remains authorized. Do not report the mismatch as final until that retry was attempted; if a tool limit interrupts it, preserve `retry_pending` so the next valid continuation resumes at that file. Never switch to lossy text transport or expose base64 in chat. Follow the runtime matrix for transient tool-service failures, and do not replay completed work. Perform only the in-session QA defined in [QA requirements](references/qa-requirements.md), using short, phase-specific Python cells written in this session. Validate QA code before trusting results; distinguish harness errors from candidate failures, persist results per candidate and viewport, and rerun affected checks against exact saved bytes after a correction. Do not fetch GitHub runner chunks, transfer repository scripts into Python Run, invoke workflow validators, or attempt the official 27-check suite. Test exact saved bytes at 1440×900 and 390×844; also measure contact layout at 768×900. Tie every result and screenshot to its SHA-256. When a contact form exists, capture and inspect focused desktop and mobile contact screenshots. If QA capability is unavailable while storage is available, continue safe generation and report only dependent checks as BLOCKED.
+This skill targets an unattended ChatGPT session. Before source research, create a fresh writable output directory and perform one marker write/read/delete. Check Python and available Chromium/Playwright once, then continue with the run. In queue mode, follow [the single-lock workflow](references/worker-lock-protocol.md); no synthetic GitHub upload preflight is required. Use the connected GitHub integration to publish files as base64 Git blobs. For a successful `create_blob` response, use its returned blob SHA in the tree and continue; do not independently calculate a Git blob SHA, compare it with the returned value, or read the remote file back. Record local byte counts and SHA-256 values in QA and the evidence manifest. The public GitHub verifier checks the uploaded bytes against those records and is the single remote-integrity gate. Retry once only when the GitHub write call returns an error or no blob SHA; a difference from a locally computed Git blob ID is not an upload failure. After successful tree, commit, and non-forced ref-update calls, send the nonce. Read back a ref only after a conflict or ambiguous timeout. Never use lossy text writes or display base64 in user-facing chat. Follow the runtime matrix for transient tool-service failures, and do not replay completed work. Perform only the in-session QA defined in [QA requirements](references/qa-requirements.md), using short, phase-specific Python cells written in this session. Validate QA code before trusting results; distinguish harness errors from candidate failures, persist results per candidate and viewport, and rerun affected checks against exact saved bytes after a correction. Do not fetch GitHub runner chunks, transfer repository scripts into Python Run, invoke workflow validators, or attempt the official 27-check suite. Test exact saved bytes at 1440×900 and 390×844; also measure contact layout at 768×900. Tie every result and screenshot to its SHA-256. When a contact form exists, capture and inspect focused desktop and mobile contact screenshots. If QA capability is unavailable while storage is available, continue safe generation and report only dependent checks as BLOCKED.
 
 **Binary upload clarification:** Base64 passed as the `content` value of `create_blob` with `encoding: base64` is the approved exact-byte upload. Although the API argument is a string, this is not a UTF-8/text-file fallback. Never transcode the file to UTF-8 or display the base64 in user-facing chat. Read the local file bytes, encode them in the runtime, and supply that encoded value only in the GitHub tool call.
 
@@ -82,7 +82,7 @@ Mirror whether the source site has a contact form: if the source has none, do no
 
 Before the full browser QA, save and reread all three candidate HTML files. Run the minimum pre-upload gate against their exact bytes: each is a complete standalone HTML document; each has the assigned Forty, Landed, or Story signature; there are no template placeholders/demo copy or unsupported business claims; CSS and JavaScript are inline with no required external stylesheet, script, build step, sibling asset, or unresolved local file reference; policy-approved source image URLs may remain remote; no file upload control exists; and every form is inert with the required no-send disclosure. Correct any failure and repeat this gate. Compute and record each final byte count and SHA-256.
 
-For queue work, publish the three files together to the assigned private results path as a **provisional candidate checkpoint**: `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. Verify each blob identity, tree entry, and non-forced ref update. This private checkpoint is not QA approval or release-ready output; the verifier waits for the complete evidence package and public nonce. Record `candidate_checkpoint: PUBLISHED` and `native_qa_status: PENDING` in the local run-state checkpoint. Before each blob call, verify locally that strict base64 decoding of the outgoing payload reproduces the exact raw bytes used to calculate its expected Git blob ID. If an upload fails or a returned blob ID differs from the locally computed Git blob ID, do not build a tree or advance the ref with the suspect blob. Record the file, attempt number/status, expected and returned IDs, byte count, SHA-256, base64 character count, tool error, and encoding; re-read the saved bytes, rebuild and round-trip the base64, recompute the IDs, and attempt one corrected retry. A mismatch remains `retry_pending` until that retry is actually attempted; if interrupted by a tool/service limit, checkpoint it for continuation rather than reporting a final upload failure. Continue full QA and checkpointing while resolving the upload. If the corrected retry still mismatches, preserve the local files and successful uploads, leave the branch ref unchanged for the incomplete candidate set, and report both attempts and the exact mismatch for recovery.
+For queue work, publish the three files together to the assigned private results path as a **provisional candidate checkpoint**: `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. Use each successful `create_blob` response's SHA in the tree; do not recompute or compare Git blob IDs. Require successful create-blob, tree, commit, and non-forced ref-update responses. This private checkpoint is not QA approval or release-ready output; the public verifier waits for the complete evidence package and nonce. Record `candidate_checkpoint: PUBLISHED` and `native_qa_status: PENDING` in the local run-state checkpoint after the ref update succeeds. Retry only a write operation that returns an error or no required response value, correcting that request once; do not retry a successful call because its returned SHA differs from a local calculation. Continue QA and checkpointing while publication proceeds.
 
 ### 4. Full native QA, review, and repair
 
@@ -101,26 +101,25 @@ output directory. Preserve the live assignment's job ID and lock ID in
 evidence. Never select or claim a different job. Acquire and retain the single
 global lock described in the worker lock reference; never write a heartbeat.
 
-After full native QA passes, freeze the exact candidate bytes and publish the
-manifest-listed evidence and its seven-day manifest as one commit to the existing
-private `temp` branch under `evidence/<job-id>/lock-<lock-id>/`. Follow the
-evidence contract for screenshots the GitHub tool cannot transfer: keep them
-local, mark them `local_only`, and omit them from the manifest while still
-publishing the candidate-matched QA and text evidence. The evidence must
-describe and hash the candidate bytes already stored in the private results
-path. If the GitHub tool explicitly rejects `native-qa.json` as too large,
-compact it or split detailed per-candidate checks into manifest-listed JSON
-sidecars as described in the evidence contract; do not stop based only on its
-base64 character count. For every candidate/evidence file, read the exact local
-bytes, compute byte count, SHA-256, and Git blob ID, base64-encode those bytes
-in the runtime, and pass that value directly as the GitHub integration's
-`create_blob` content argument with `encoding: base64`.
-Do not display the base64 in user-facing chat. Before any production ref update,
-compare each encoded request size with the limit proven by preflight. Never use
-UTF-8 text writes or default UTF-8 blob mode for artifacts, because the
-integration may normalize trailing newlines. Confirm the returned blob ID,
-committed tree entry, and updated existing ref match; use `force: false`. Use
-the same exact-byte method for the public nonce signal.
+After full native QA passes, freeze the candidate files and publish the
+manifest-listed evidence and its seven-day manifest as one commit to the
+existing private `temp` branch under
+`evidence/<job-id>/lock-<lock-id>/`. Follow the evidence contract for
+screenshots the GitHub tool cannot transfer: keep them local, mark them
+`local_only`, and omit them from the manifest. Keep all verifier-required QA
+results inline in `native-qa.json`; do not split them into sidecars. For each
+candidate or evidence file, compute the local byte count and SHA-256 needed by
+the QA report or manifest, base64-encode its bytes, and pass that value to
+GitHub `create_blob` with `encoding: base64`. On success, use the returned blob
+SHA in the tree. Do not independently calculate Git blob IDs, compare blob
+IDs, or read files back after a successful write; the public verifier checks
+the actual committed candidate and evidence bytes against the QA and manifest
+hashes. Build commits on the existing refs and update with `force: false`.
+Require successful responses from the blob, tree, commit, and ref-update
+calls. Retry once only after an explicit write error or a missing response
+value. If a ref update conflicts or times out ambiguously, reread the ref to
+determine whether it succeeded or to rebuild on the latest head. Do not
+display base64 in chat.
 If the candidate checkpoint succeeds but full QA, evidence publication, or a
 tool call is interrupted, preserve the private candidates and do not send a
 signal. A later continuation fetches and rehashes those files, completes QA,
@@ -136,20 +135,17 @@ evidence details in the public signal.
 In `manifest.json`, every `files[].path` must be repository-root-relative and
 start with `evidence/<job-id>/lock-<lock-id>/`; do not use paths relative only
 to the evidence directory. Do not include `manifest.json` in its own file list.
-Build trees and commits on the existing branches and update refs with
-`force: false`. If a ref update conflicts, reread that branch and rebuild the
-commit on its latest head; make one corrected non-forced retry, never
-force-push or create a branch. On a timeout or uncertain ref result, reread the
-ref and tree before retrying so you do not duplicate or overwrite a successful
-write. For a failed file upload, inspect the response, correct the arguments
-or encoding, and make one retry for that file; if it still fails and another
-documented write operation is exposed by the same GitHub integration, try
-that route once. Do not repeat an unchanged request or loop. Preserve
-successful blobs and commits while recovering, and continue independent local
-QA/checkpoint work. Do not send the nonce until both private commits and their
-blob/tree identities are confirmed. If the bounded recovery routes fail,
-preserve the complete local package and report the exact unresolved operation;
-do not misreport publication as complete or switch to lossy text transport.
+Build trees from the blob SHAs returned by successful create calls, commit on
+the existing branch head, and update refs with `force: false`. If a ref update
+conflicts, reread the ref and rebuild on the latest head; make one corrected
+non-forced retry. On a timeout or uncertain ref result, reread the ref to see
+whether the write succeeded before retrying. For an explicit failed file
+upload, correct the request and retry once; do not retry a successful upload
+because a locally calculated Git blob SHA differs. Preserve successful writes
+while recovering. Send the nonce once both private ref updates return success;
+the public verifier checks actual file bytes, manifest hashes, and candidate
+QA before it completes the job. Do not perform duplicate remote readback or
+inspect the Action run.
 
 The upload is the end of the worker's publication step. Do not read back the
 remote files, inspect GitHub Action runs, or update queue completion state. The

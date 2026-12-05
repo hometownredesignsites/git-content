@@ -46,26 +46,25 @@ days later. The weekly public Action prunes expired entries from the existing
 `temp` branch. Never create a new evidence branch or put customer data in the
 public repository.
 
-Use exact-byte Git Data API publication: read runtime files as bytes, encode
-those same bytes as base64 in the runtime, locally decode the payload and
-assert it equals the original bytes, then pass it to `create_blob` with
-`encoding: base64`. Compute the expected Git blob ID from those raw bytes and
-confirm the returned blob ID, committed tree entry, byte sizes, and the
-successful non-forced update to the existing ref. If a returned ID mismatches,
-do not include it in a tree or advance the ref; record expected/actual IDs,
-recompute from the saved file bytes, correct the request, and perform the one
-retry before declaring the upload failed. Do not print encoded payloads in
-chat. If a screenshot's exact bytes cannot be passed to the GitHub operation
-after that retry, do not let the screenshot block publication of the
-candidate-matched JSON and text evidence. Keep the screenshot locally, record
-its path, digest, and `publication_status: "local_only"` in `native-qa.json`,
-and disclose the omission in `index.md`; do not list a missing screenshot in
-the GitHub manifest. The verifier checks every manifest-listed file and the
-matching passing `native-qa.json`; it does not require screenshot files.
-Publish candidates first, complete and checkpoint full QA, publish the
-manifest and available evidence second, then send the public random nonce.
-Withhold the nonce if any manifest-listed file or candidate publication is
-incomplete or uncertain.
+For every file, compute its byte count and SHA-256 locally for QA or the
+manifest, base64-encode its bytes, and call `create_blob` with
+`encoding: base64`. On a successful response, use the returned blob SHA in the
+tree; do not compute a second Git blob SHA, compare it with the API result, or
+read the file back. A successful GitHub write response is enough for the
+worker to proceed. The public verifier is the single authority for checking
+the uploaded bytes against the candidate QA and evidence manifest. If a write
+call returns an error or no blob SHA, correct the request and retry once; do
+not retry a successful call because its SHA differs from a locally computed
+Git blob ID. Do not print base64 in chat. If a screenshot cannot be passed to
+the GitHub operation, keep it locally, mark its publication status
+`local_only` in `native-qa.json`, disclose it in `index.md`, and omit it from
+the manifest; the verifier does not require screenshot files. Publish
+candidates first, finish QA and the manifest, publish evidence, then send the
+public nonce after both private ref-update calls succeed. The verifier then
+checks every manifest-listed file, the full native QA report, and the exact
+candidate bytes. If verification fails, it leaves the job incomplete for
+automatic lock-expiry recovery; the worker does not perform duplicate
+readback or inspect the Action run.
 
 ## `native-qa.json`
 
@@ -77,17 +76,20 @@ version when available, desktop/tablet/mobile results, interactions,
 screenshots, failures, and repairs. Record Python, Playwright, Chromium,
 rendering, byte-integrity, and screenshot capabilities actually used.
 
-Keep `native-qa.json` compact enough to pass as one GitHub tool argument. Do
-not treat a payload's character count alone as a transfer failure. If the
-GitHub tool explicitly rejects the argument as too large, minify the JSON
-without dropping fields; if it is still too large, move full per-template
-check details into `evidence/qa-forty.json`, `evidence/qa-landed.json`, and
-`evidence/qa-story.json`. Keep `native-qa.json` as the verifier-facing summary
-with all required identity fields, `native_qa_status`, each candidate's
-filename/size/SHA-256, and paths to the three detailed reports. Include the
-sidecars in the manifest and publish the compact summary and each sidecar as
-separate exact-byte blobs. Do not print base64 or stop merely because the
-encoded string is long; use the actual tool response to diagnose a limit.
+Keep the complete candidate results required by the verifier inline in
+`native-qa.json`; do not replace them with sidecar references. It must include
+`finished_checks: true`, `job_id`, `lock_id`, a source URL matching the queued
+website, and `native_qa_status: "PASS"`. `candidate_results` must contain
+Forty, Landed, and Story exactly once. Each result must have a passing status,
+`static_check_status: "PASS"`, empty `failures` and `static_errors`, final
+filename, byte count, SHA-256, and passing desktop/tablet/mobile viewport
+results with empty `errors`. Each result must include these passing check
+IDs: `exact_saved_bytes_and_static_requirements`,
+`browser_viewport_and_interaction_matrix`, and
+`rendered_template_credits_absent`. These are the fields the public verifier
+actually consumes. A 22,620-character base64 payload is not itself a failure;
+call the GitHub tool with the full file. Only an explicit tool error should
+block the write.
 
 Set `image_content_status` to `UNVERIFIED` with a short reason when image
 pixels were unavailable. This is informational: it does not block otherwise
