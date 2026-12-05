@@ -84,6 +84,12 @@ after the retry, keep it local and mark it `local_only` in `native-qa.json` and
 manifest-listed file and requires a matching passing `native-qa.json`, but
 does not require screenshot files. Publish the remaining candidate-matched QA
 and text evidence so this optional binary artifact cannot block completion.
+Keep `native-qa.json` compact enough for the GitHub tool argument. Do not
+stop based on character count alone. If the tool explicitly rejects it as too
+large, minify without dropping fields; if needed, move detailed per-candidate
+checks to manifest-listed `qa-forty.json`, `qa-landed.json`, and
+`qa-story.json` sidecars, and keep the summary's identity, passing status,
+candidate digests, and sidecar paths.
 If candidate publication succeeds but evidence publication is interrupted,
 preserve the candidates and resume only the missing evidence stage from the
 same live lock.

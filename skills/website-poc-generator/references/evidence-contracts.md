@@ -77,6 +77,18 @@ version when available, desktop/tablet/mobile results, interactions,
 screenshots, failures, and repairs. Record Python, Playwright, Chromium,
 rendering, byte-integrity, and screenshot capabilities actually used.
 
+Keep `native-qa.json` compact enough to pass as one GitHub tool argument. Do
+not treat a payload's character count alone as a transfer failure. If the
+GitHub tool explicitly rejects the argument as too large, minify the JSON
+without dropping fields; if it is still too large, move full per-template
+check details into `evidence/qa-forty.json`, `evidence/qa-landed.json`, and
+`evidence/qa-story.json`. Keep `native-qa.json` as the verifier-facing summary
+with all required identity fields, `native_qa_status`, each candidate's
+filename/size/SHA-256, and paths to the three detailed reports. Include the
+sidecars in the manifest and publish the compact summary and each sidecar as
+separate exact-byte blobs. Do not print base64 or stop merely because the
+encoded string is long; use the actual tool response to diagnose a limit.
+
 Set `image_content_status` to `UNVERIFIED` with a short reason when image
 pixels were unavailable. This is informational: it does not block otherwise
 passing layout and interaction QA. State source limitations in `index.md`.

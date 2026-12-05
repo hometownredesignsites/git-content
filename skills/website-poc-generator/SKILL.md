@@ -108,7 +108,10 @@ evidence contract for screenshots the GitHub tool cannot transfer: keep them
 local, mark them `local_only`, and omit them from the manifest while still
 publishing the candidate-matched QA and text evidence. The evidence must
 describe and hash the candidate bytes already stored in the private results
-path. For every candidate/evidence file, read the exact local
+path. If the GitHub tool explicitly rejects `native-qa.json` as too large,
+compact it or split detailed per-candidate checks into manifest-listed JSON
+sidecars as described in the evidence contract; do not stop based only on its
+base64 character count. For every candidate/evidence file, read the exact local
 bytes, compute byte count, SHA-256, and Git blob ID, base64-encode those bytes
 in the runtime, and pass that value directly as the GitHub integration's
 `create_blob` content argument with `encoding: base64`.
