@@ -16,8 +16,10 @@ successful evidence verification. It publishes at most one assigned job in
 
 Workers serialize through one global
 `current-todo/in-progress.json` lock. A worker creates that file with a random
-`lock_id` and a 12-hour expiry using a non-forced update to the existing
-private branch. A competing write loses and stands down. No per-customer locks,
+`lock_id` and a 90-minute expiry using a non-forced update to the existing
+private branch. It also records the customer name and worker account display
+name/email when available. The same account can resume its own live lock using
+that exact `lock_id`; another account stands down. A competing write loses. No per-customer locks,
 claim epochs, heartbeat files, or periodic renewals exist. The dispatcher
 removes expired locks and returns the same job to `queued`; workers do not
 clear or extend locks. A verified completion removes the lock and assignment

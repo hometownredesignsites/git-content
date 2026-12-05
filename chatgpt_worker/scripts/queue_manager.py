@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     lock.add_argument("--job-id", required=True)
     lock.add_argument("--worker-id", required=True)
     lock.add_argument("--lock-id")
+    lock.add_argument("--worker-display-name")
+    lock.add_argument("--worker-email")
     complete = sub.add_parser("complete", help="Verify a PASS result and complete the locked job")
     complete.add_argument("--job-id", required=True)
     complete.add_argument("--lock-id", required=True)
@@ -60,7 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "dispatch-next":
             result = store.dispatch_next(datetime.now(timezone.utc))
         elif args.command == "acquire-lock":
-            result = store.acquire_lock(args.job_id, args.worker_id, datetime.now(timezone.utc), args.lock_id)
+            result = store.acquire_lock(args.job_id, args.worker_id, datetime.now(timezone.utc), args.lock_id,
+                                        args.worker_display_name, args.worker_email)
         elif args.command == "complete":
             result = store.complete_job(args.job_id, args.lock_id, load_result(args.result_json))
         elif args.command == "list":

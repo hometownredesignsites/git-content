@@ -13,12 +13,15 @@ verification. Workers never poll the full queue or choose a customer.
    chatgpt-worker`.
 2. Read `private_automation/queue/generation/current-todo/assignment.json`.
    If it is missing or not `assigned`, report `no assignment` and stop.
-3. Read `current-todo/in-progress.json`. If a live lock exists for any job,
-   stand down unless this same run has a local checkpoint whose `job_id` and
-   `lock_id` exactly match it. If no lock exists, create one with a fresh UUID
-   `lock_id`, worker invocation ID, start time, and 12-hour expiry. Commit the
-   single file to the existing private `chatgpt-worker` branch with a
-   non-forced compare-and-swap. If another update wins, reread and stand down.
+3. Read `current-todo/in-progress.json`. If an unexpired lock exists for the
+   same job and its worker email matches this account (or, when email is
+   unavailable, its display name matches), resume with that exact `lock_id`.
+   Do not rewrite the lock or start overlapping work in this account. If the
+   lock belongs to another account, stand down. If no lock exists, create one
+   with a fresh UUID `lock_id`, invocation ID, customer name, worker display
+   name/email (use `null` when unavailable), start time, and 90-minute expiry.
+   Commit it to the existing private branch with a non-forced update. If another
+   update wins, reread and stand down.
 4. Process only the assigned job. Do not claim another job or edit queue/job
    completion state.
 5. Follow the skill to create Forty, Landed, and Story, run static and
@@ -38,10 +41,11 @@ verification. Workers never poll the full queue or choose a customer.
 ## Resume and interruption
 
 Save the live job ID, lock ID, output path, candidate hashes, and completed
-phases in `evidence/run-state.json`. Reuse the lock only when that checkpoint
-matches the live lock. A new chat without a matching checkpoint must not adopt
-an existing lock. If the lock expires, the dispatcher removes it and returns
-the job to the queue; reread the new inbox and use a fresh lock for a new run.
+phases in `evidence/run-state.json`. A retry by the same account may continue
+its live lock using the same `lock_id`. If the lock expires, the dispatcher
+removes it and returns the job to the queue; reread the new inbox and use the
+new lock for the new run. Stop publishing as soon as the current lock is no
+longer live; the 90-minute expiry is a hard processing limit.
 
 If a transient tool interruption occurs, preserve finished work and continue
 from the checkpoint. Publish the HTML candidates before the larger evidence
