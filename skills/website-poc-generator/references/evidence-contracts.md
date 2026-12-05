@@ -13,7 +13,7 @@ Save these standalone documents at the output root:
 - `candidate-story.html`
 - `evidence/native-qa.json`
 - `evidence/index.md`
-- Candidate-specific viewport and contact screenshots when available.
+- Candidate-specific viewport and contact screenshots when the runtime and publication route support them. Capture and inspect screenshots for QA when supported; if the GitHub tool cannot accept their exact local bytes, keep them in the local deliverable and mark them `local_only` in `native-qa.json` and `index.md`.
 - `evidence/run-state.json` as a resumable local checkpoint.
 
 The checkpoint records the current `job_id`, `lock_id`, local output path,
@@ -47,16 +47,25 @@ days later. The weekly public Action prunes expired entries from the existing
 public repository.
 
 Use exact-byte Git Data API publication: read runtime files as bytes, encode
-those same bytes as base64 in the runtime, and pass the value to `create_blob`
-with `encoding: base64`. Compute the expected Git blob ID from the raw bytes
-and confirm the returned blob ID, committed tree entry, byte sizes, and the
+those same bytes as base64 in the runtime, locally decode the payload and
+assert it equals the original bytes, then pass it to `create_blob` with
+`encoding: base64`. Compute the expected Git blob ID from those raw bytes and
+confirm the returned blob ID, committed tree entry, byte sizes, and the
 successful non-forced update to the existing ref. If a returned ID mismatches,
 do not include it in a tree or advance the ref; record expected/actual IDs,
-recompute from the saved file bytes, correct the request, and retry that file
-once. Do not print encoded payloads in chat. Publish candidates first,
-complete and checkpoint full QA, publish evidence second, then send the public
-random nonce. An incomplete or uncertain private publication means withhold
-the nonce and preserve the exact checkpoint.
+recompute from the saved file bytes, correct the request, and perform the one
+retry before declaring the upload failed. Do not print encoded payloads in
+chat. If a screenshot's exact bytes cannot be passed to the GitHub operation
+after that retry, do not let the screenshot block publication of the
+candidate-matched JSON and text evidence. Keep the screenshot locally, record
+its path, digest, and `publication_status: "local_only"` in `native-qa.json`,
+and disclose the omission in `index.md`; do not list a missing screenshot in
+the GitHub manifest. The verifier checks every manifest-listed file and the
+matching passing `native-qa.json`; it does not require screenshot files.
+Publish candidates first, complete and checkpoint full QA, publish the
+manifest and available evidence second, then send the public random nonce.
+Withhold the nonce if any manifest-listed file or candidate publication is
+incomplete or uncertain.
 
 ## `native-qa.json`
 

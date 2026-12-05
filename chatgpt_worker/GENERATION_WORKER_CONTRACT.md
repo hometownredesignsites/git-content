@@ -60,8 +60,9 @@ files together first to the private results path:
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
 This provisional HTML checkpoint preserves useful work if later evidence
-processing is interrupted. Then publish the complete evidence package and
-`manifest.json` to the existing private `temp` branch under:
+processing is interrupted. Then publish the candidate-matched QA and text
+evidence, plus any binary evidence the GitHub integration can transfer
+exactly, and `manifest.json` to the existing private `temp` branch under:
 
 `evidence/<job-id>/lock-<lock-id>/`
 
@@ -71,13 +72,21 @@ and an expiry exactly seven days later. Do not include the manifest in its own
 file list. Reuse the existing `temp` branch; never create per-run branches.
 
 Use exact-byte publication. Read each runtime file as bytes, base64-encode in
-the runtime, and pass the encoded value directly to GitHub `create_blob` with
-`encoding: base64`. Verify returned Git blob IDs, committed tree entries,
-byte sizes, and the non-forced update of the existing ref. Retry a corrected
-operation when an error is recoverable; do not repeat an unchanged failed
-request or switch to lossy text writes. If candidate publication succeeds but
-evidence publication is interrupted, preserve the candidates and resume only
-the missing evidence stage from the same live lock.
+the runtime, decode locally and confirm byte equality, then pass the encoded
+value directly to GitHub `create_blob` with `encoding: base64`. Verify returned
+Git blob IDs, committed tree entries, byte sizes, and the non-forced update of
+the existing ref. On a blob-ID mismatch, checkpoint `retry_pending`, rebuild
+the request from the saved bytes, and perform one corrected retry before
+reporting failure. Do not repeat an unchanged request or switch to lossy text
+writes. If a screenshot cannot be passed exactly to the GitHub operation
+after the retry, keep it local and mark it `local_only` in `native-qa.json` and
+`index.md`; omit it from the manifest. The verifier validates every
+manifest-listed file and requires a matching passing `native-qa.json`, but
+does not require screenshot files. Publish the remaining candidate-matched QA
+and text evidence so this optional binary artifact cannot block completion.
+If candidate publication succeeds but evidence publication is interrupted,
+preserve the candidates and resume only the missing evidence stage from the
+same live lock.
 
 Only after both private publications succeed, update only
 `git-content:worker-evidence-ready/signal.json` on its existing branch with a
