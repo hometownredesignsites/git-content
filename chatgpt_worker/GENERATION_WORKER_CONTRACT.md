@@ -128,15 +128,16 @@ run. If candidate publication succeeds but evidence publication is
 interrupted, preserve candidates and resume only the missing evidence stage
 under the same live lock.
 
-The verifier requires `native-qa.json` to contain `finished_checks: true`,
-matching `job_id` and `lock_id`, the queued `source_url`, and
-`native_qa_status: "PASS"`. Its `candidate_results` must identify Forty,
-Landed, and Story exactly once; each must have passing static checks, empty
-failure lists, passing desktop/tablet/mobile results, and the required check
-IDs `exact_saved_bytes_and_static_requirements`,
-`browser_viewport_and_interaction_matrix`, and
-`rendered_template_credits_absent`. Keep this complete report in
-`native-qa.json`; do not replace candidate results with sidecars.
+The verifier requires `native-qa.json` to match the exact field names and
+structure in the skill's `references/evidence-contracts.md` example. In
+particular, each `candidate_results` entry uses lowercase `slot_id` (`forty`,
+`landed`, or `story`), `filename`, a `viewports` array of named desktop/tablet/
+mobile results, and a `checks` array of `{name, status}` records. Separate
+viewport properties, `final_filename`, or `required_check_ids` are not
+substitutes. Before uploading evidence or sending the nonce, parse the saved
+JSON and perform the documented shape gate against the frozen candidate
+files. Keep the complete report inline in `native-qa.json`; do not replace
+candidate results with sidecars.
 
 Only after both private publications succeed, update only
 `git-content:worker-evidence-ready/signal.json` on its existing branch with a

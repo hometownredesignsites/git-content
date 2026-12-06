@@ -115,16 +115,69 @@ Keep the complete candidate results required by the verifier inline in
 `native-qa.json`; do not replace them with sidecar references. It must include
 `finished_checks: true`, `job_id`, `lock_id`, a source URL matching the queued
 website, and `native_qa_status: "PASS"`. `candidate_results` must contain
-Forty, Landed, and Story exactly once. Each result must have a passing status,
-`static_check_status: "PASS"`, empty `failures` and `static_errors`, final
-filename, byte count, SHA-256, and passing desktop/tablet/mobile viewport
-results with empty `errors`. Each result must include these passing check
-IDs: `exact_saved_bytes_and_static_requirements`,
-`browser_viewport_and_interaction_matrix`, and
-`rendered_template_credits_absent`. These are the fields the public verifier
-actually consumes. A 22,620-character base64 payload is not itself a failure;
-call the GitHub tool with the full file. Only an explicit tool error should
-block the write.
+Forty, Landed, and Story exactly once. Match the verifier's wire format below;
+semantically equivalent fields such as `final_filename`, separate
+`desktop`/`tablet`/`mobile` objects, or `required_check_ids` do not satisfy it.
+The public finalizer reads the named fields and rejects a report that uses a
+different shape.
+
+```json
+{
+  "schema_version": 1,
+  "finished_checks": true,
+  "job_id": "<live-job-id>",
+  "lock_id": "<live-lock-id>",
+  "source_url": "<queued-website-url>",
+  "native_qa_status": "PASS",
+  "candidate_results": [
+    {
+      "slot_id": "forty",
+      "template": "Forty",
+      "status": "PASS",
+      "static_check_status": "PASS",
+      "failures": [],
+      "static_errors": [],
+      "filename": "candidate-forty.html",
+      "byte_count": 0,
+      "sha256": "<sha256-of-exact-final-html-bytes>",
+      "viewports": [
+        {"name": "desktop", "status": "PASS", "errors": []},
+        {"name": "tablet", "status": "PASS", "errors": []},
+        {"name": "mobile", "status": "PASS", "errors": []}
+      ],
+      "checks": [
+        {"name": "exact_saved_bytes_and_static_requirements", "status": "PASS"},
+        {"name": "browser_viewport_and_interaction_matrix", "status": "PASS"},
+        {"name": "rendered_template_credits_absent", "status": "PASS"}
+      ]
+    }
+  ]
+}
+```
+
+The example shows one candidate; include exactly three entries and substitute
+the corresponding values for `forty`, `landed`, and `story`, with their exact
+final filenames. `byte_count` and `sha256` must describe the frozen HTML bytes
+that were QA-tested and uploaded. Preserve the detailed QA fields (browser,
+interactions, screenshots, repairs, and per-check evidence) alongside these
+required fields; do not replace the required fields with a summary or sidecar
+reference. Only write `PASS` for a check that actually ran and passed.
+
+Before publishing evidence or sending the nonce, perform a local shape gate on
+the saved `native-qa.json`: require `finished_checks` to be boolean `true`;
+require the exact job, lock, and source host; require the three unique
+lowercase `slot_id` values; require `status` and `static_check_status` to be
+`PASS`, both failure arrays to be empty, and `filename`, `byte_count`, and
+`sha256` to match each final HTML file; require a `viewports` list with exactly
+the three named passing entries and empty `errors`; and require a `checks` list
+containing the three exact passing check names above. Save and parse the JSON
+again after writing it. If any shape or value is wrong, correct the report
+from actual saved QA results before publication. Do not send the nonce until
+the verifier-shaped report, required evidence, and candidates have all been
+published successfully.
+
+A 22,620-character base64 payload is not itself a failure; call the GitHub
+tool with the full file. Only an explicit tool error should block the write.
 
 Set `image_content_status` to `UNVERIFIED` with a short reason when image
 pixels were unavailable. This is informational: it does not block otherwise
