@@ -102,12 +102,10 @@ evidence. Never select or claim a different job. Acquire and retain the single
 global lock described in the worker lock reference; never write a heartbeat.
 
 After full native QA passes, freeze the candidate files and publish the
-manifest-listed evidence and its seven-day manifest as one commit to the
-existing private `temp` branch under
-`evidence/<job-id>/lock-<lock-id>/`. Follow the evidence contract for
-screenshots the GitHub tool cannot transfer: keep them local, mark them
-`local_only`, and omit them from the manifest. Keep all verifier-required QA
-results inline in `native-qa.json`; do not split them into sidecars. For each
+required manifest-listed evidence and its seven-day manifest as one commit to
+the existing private `temp` branch under
+`evidence/<job-id>/lock-<lock-id>/`. Keep all verifier-required QA results
+inline in `native-qa.json`; do not split them into sidecars. For each required
 candidate or evidence file, compute the local byte count and SHA-256 needed by
 the QA report or manifest, base64-encode its bytes, and pass that value to
 GitHub `create_blob` with `encoding: base64`. On success, use the returned blob
@@ -116,10 +114,25 @@ IDs, or read files back after a successful write; the public verifier checks
 the actual committed candidate and evidence bytes against the QA and manifest
 hashes. Build commits on the existing refs and update with `force: false`.
 Require successful responses from the blob, tree, commit, and ref-update
-calls. Retry once only after an explicit write error or a missing response
-value. If a ref update conflicts or times out ambiguously, reread the ref to
+calls for required files. Retry once only after an explicit write error or a
+missing response value. If a ref update conflicts or times out ambiguously,
+reread the ref to
 determine whether it succeeded or to rebuild on the latest head. Do not
 display base64 in chat.
+
+Screenshot retention is optional best-effort and is not a publication gate.
+Capture and inspect screenshots locally for QA. After preparing the required
+candidate and evidence files, make at most one `create_blob` attempt per
+screenshot, passing runtime-generated base64 directly as the tool argument;
+do not manually transcribe or reconstruct its payload. Add a screenshot blob
+to the evidence tree only when that call returns successfully. Store uploaded
+copies under `evidence/<job-id>/lock-<lock-id>/optional-screenshots/` and do
+not list them in `manifest.json`; the verifier checks required manifest files
+and ignores optional screenshot copies, while weekly retention removes the
+entire lock folder. If a screenshot cannot be passed or its upload call fails,
+mark it `local_only` in `native-qa.json` and `index.md`, omit it from the tree,
+and continue without retrying. Screenshot upload failure, omission, or delay
+must never hold the required evidence commit or public nonce.
 If the candidate checkpoint succeeds but full QA, evidence publication, or a
 tool call is interrupted, preserve the private candidates and do not send a
 signal. A later continuation fetches and rehashes those files, completes QA,

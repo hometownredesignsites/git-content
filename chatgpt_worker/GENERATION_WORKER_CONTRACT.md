@@ -66,10 +66,11 @@ exactly, and `manifest.json` to the existing private `temp` branch under:
 
 `evidence/<job-id>/lock-<lock-id>/`
 
-The manifest includes the exact `job_id` and `lock_id`, payload file paths
-relative to the repository root, byte counts, SHA-256 digests, creation time,
-and an expiry exactly seven days later. Do not include the manifest in its own
-file list. Reuse the existing `temp` branch; never create per-run branches.
+The manifest includes the exact `job_id` and `lock_id`, required evidence file
+paths relative to the repository root, byte counts, SHA-256 digests, creation
+time, and an expiry exactly seven days later. Do not include the manifest in
+its own file list or list optional screenshots. Reuse the existing `temp`
+branch; never create per-run branches.
 
 For every file, compute the byte count and SHA-256 needed by QA or the
 manifest, base64-encode its bytes, and call GitHub `create_blob` with
@@ -79,18 +80,25 @@ remote file back. The public verifier is the single authority for checking
 uploaded bytes against the QA report and manifest. Retry once only when a
 write call returns an error or no blob SHA; do not retry a successful call
 because its returned SHA differs from a local Git blob calculation. Do not
-print base64 in chat. If a screenshot cannot be passed to the GitHub
-operation, keep it local, mark it `local_only` in `native-qa.json` and
-`index.md`, and omit it from the manifest; screenshot files are not required
-by the verifier. Keep all verifier-required candidate results inline in
-`native-qa.json`; do not move them to sidecars. After successful private
-candidate and evidence ref updates, send the nonce. The verifier checks the
-full QA report, every manifest-listed evidence digest, and exact candidate
-bytes, then either completes the job or leaves it incomplete for automatic
-lock-expiry recovery. The worker does not perform duplicate remote readback
-or inspect the Action run. If candidate publication succeeds but evidence
-publication is interrupted, preserve candidates and resume only the missing
-evidence stage under the same live lock.
+print base64 in chat. Screenshot retention is best-effort and never gates
+publication: attempt at most one upload per screenshot, passing
+runtime-generated base64 directly as the tool argument without manual
+transcription. Put successful optional copies under
+`evidence/<job-id>/lock-<lock-id>/optional-screenshots/`, but never list them
+in the manifest; the verifier ignores these unlisted files and weekly
+retention removes the whole lock folder. If an upload cannot be made or
+fails, keep the screenshot local, mark it `local_only` in `native-qa.json`
+and `index.md`, and continue without retrying. Screenshot upload status must
+not delay or block the required evidence commit or nonce. Keep all
+verifier-required candidate results inline in `native-qa.json`; do not move
+them to sidecars. After successful private candidate and required evidence
+ref updates, send the nonce. The verifier checks the full QA report, every
+manifest-listed evidence digest, and exact candidate bytes, then either
+completes the job or leaves it incomplete for automatic lock-expiry recovery.
+The worker does not perform duplicate remote readback or inspect the Action
+run. If candidate publication succeeds but evidence publication is
+interrupted, preserve candidates and resume only the missing evidence stage
+under the same live lock.
 
 The verifier requires `native-qa.json` to contain `finished_checks: true`,
 matching `job_id` and `lock_id`, the queued `source_url`, and

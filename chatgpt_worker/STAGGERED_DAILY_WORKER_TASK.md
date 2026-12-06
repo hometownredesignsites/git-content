@@ -36,11 +36,17 @@ verification. Workers never poll the full queue or choose a customer.
    available Chromium QA, and preserve exact HTML bytes. Upload all three HTML
    files first to the private results path:
    `results/<result_slug>/run-<job-id>-lock-<lock-id>/`.
-6. Publish the full evidence package and seven-day manifest to the existing
-   private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`. Use exact-byte
-   base64 Git blobs, verify blob IDs, tree entries, byte sizes, and the
-   non-forced ref update. Do not create branches.
-7. After both private uploads succeed, update only
+6. Publish the required evidence package and seven-day manifest to the
+   existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
+   Use the GitHub integration's base64 blob operation and the returned blob
+   IDs; do not independently recalculate Git blob IDs or read successful
+   writes back. Screenshot uploads are optional best-effort: make at most one
+   direct upload attempt per screenshot, store successful copies under
+   `optional-screenshots/` without listing them in the manifest, and continue
+   if any screenshot cannot be uploaded. Screenshots must not delay or block
+   the required evidence commit or nonce. Do not create branches.
+7. After the candidate checkpoint and required evidence commit succeed,
+   update only
    `git-content:worker-evidence-ready/signal.json` with a fresh random nonce.
    Stop after that push. The public Actions verifier checks the package,
    completes the job, removes the matching lock and assignment, and triggers
