@@ -20,8 +20,11 @@ verification. Workers never poll the full queue or choose a customer.
    unexpired lock belongs to another account, stand down. If no lock exists,
    create one with a fresh UUID `lock_id`, invocation ID, customer name, worker
    display name/email (use `null` when unavailable), start time, and 90-minute
-   expiry. If an expired lock exists for this same assigned job, replace it
-   with a fresh lock ID and start time; never reuse the expired ID. Commit the
+   expiry. Set `worker_id` to that invocation UUID; it is not a stable runtime,
+   account, or GitHub user ID. Generate a separate UUID for `lock_id`. Missing
+   account identifiers do not block lock acquisition. If an expired lock
+   exists for this same assigned job, replace it with fresh invocation and
+   lock UUIDs and a new start time; never reuse either expired value. Commit the
    new lock to the existing private branch with a non-forced update. This
    compare-and-swap is the reclaim point: if the update conflicts, reread the
    assignment and lock. If another unexpired lock won, resume only if it is

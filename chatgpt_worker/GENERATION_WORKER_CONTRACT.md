@@ -15,7 +15,11 @@ assigned job. Other workers stand down while its fixed 90-minute expiry is in
 the future. The lock contains `job_id`, `customer_key`, `worker_id`, UUID
 `lock_id`, customer name, worker display name, worker email, `started_at_utc`,
 and `expires_at_utc`. Use `null` for account details the runtime does not
-expose; never guess them.
+expose; never guess them. `worker_id` is a fresh UUID identifying the
+invocation that acquired the lock, not a stable runtime/account/GitHub user
+identifier. Generate a separate fresh UUID for `lock_id`. Do not block if no
+stable account identifier is exposed. For an active-lock resumption, preserve
+the lock's existing `worker_id` and `lock_id`; do not mint replacements.
 
 There are no epochs, heartbeat files, periodic renewals, or per-customer
 locks. The lock expires 90 minutes after it starts. Expiry is the point at
@@ -39,7 +43,8 @@ completed phases in `evidence/run-state.json`. A retry by the same account may
 resume its unexpired lock when its email matches the lock, or when email is
 unavailable and its display name matches. Reuse the exact `lock_id` and
 continue from saved work. If the lock expired, acquire a fresh lock ID for the
-same still-assigned job; never adopt the old ID. Do not replace a live lock or
+same still-assigned job, and create a fresh invocation UUID for `worker_id`;
+never adopt the old ID or require a runtime account ID. Do not replace a live lock or
 start a second invocation in that account while its first invocation is still
 running. If a replacement update conflicts, reread the inbox and lock; retry
 only if the same expired lock still matches the same assigned job. Other

@@ -12,13 +12,19 @@ job; competing non-forced updates lose and must stand down.
 
 The lock contains `job_id`, `customer_key`, customer name, `worker_id`, worker
 display name and email, a random UUID `lock_id`, `started_at_utc`, and a fixed
-`expires_at_utc`. Use `null` for account details the runtime does not expose;
-never guess them. Generate one worker invocation ID and lock ID, then save
-them in `evidence/run-state.json` before generation. A retry by the same
-account may resume its unexpired lock when its email matches, or when email is
-unavailable and its display name matches. Reuse the exact lock ID. Never
-rewrite or remove a live lock, and never start overlapping work in the same
-account. Other accounts stand down while the lock is unexpired.
+`expires_at_utc`. `worker_id` is the UUID of the worker invocation that
+acquires this lock; it is not a stable runtime, account, or GitHub user ID.
+Generate a fresh UUID for `worker_id` and a separate fresh UUID for `lock_id`
+when creating or reclaiming a lock. Do not block if the runtime exposes no
+stable account identifier. Store account display name and email separately,
+using `null` for either value the runtime does not expose; never guess them.
+Save the invocation UUID and lock UUID in `evidence/run-state.json` before
+generation. A retry by the same account may resume its unexpired lock when its
+email matches, or when email is unavailable and its display name matches.
+Resume using the existing lock unchanged, including its original `worker_id`
+and `lock_id`; do not mint replacements for an active lock. Never rewrite or
+remove a live lock, and never start overlapping work in the same account.
+Other accounts stand down while the lock is unexpired.
 
 There are no claim epochs, heartbeats, lease-renewal files, or per-customer
 locks. The lock expires 90 minutes after it starts. This is a hard processing
@@ -44,10 +50,12 @@ soon as its own lock is no longer current.
    unavailable), resume with that exact `lock_id`. Do not rewrite it or start
    overlapping work in this account. If another account owns an unexpired
    lock, stand down. If an expired lock exists, verify that it names this same
-   still-assigned job, create a replacement with a fresh UUID (different from
-   the expired ID), and commit it with a non-forced update. If no lock exists,
-   create the initial lock with a fresh UUID. In either case, the successful
-   compare-and-swap is the acquisition point. If the update conflicts, reread
+   still-assigned job, create a replacement with fresh UUIDs for both
+   `worker_id` (this invocation) and `lock_id` (different from the expired
+   lock ID), and commit it with a non-forced update. If no lock exists, create
+   the initial lock with fresh UUIDs for `worker_id` and `lock_id`. Never
+   derive `worker_id` from an unavailable account identifier. In either case,
+   the successful compare-and-swap is the acquisition point. If the update conflicts, reread
    the inbox and lock. If another unexpired lock won, stand down. If the same
    expired lock remains for the same assigned job, rebuild the commit from the
    latest branch head with a fresh lock ID and retry; never replay a stale
