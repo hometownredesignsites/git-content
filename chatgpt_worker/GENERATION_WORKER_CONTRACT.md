@@ -64,12 +64,28 @@ files together first to the private results path:
 
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
+This candidate checkpoint is mandatory and must be published immediately
+after the minimum pre-upload gate, before full browser QA. Do not finish a
+run with the candidates only in local storage or defer the upload until QA is
+complete. Make one GitHub blob call per HTML file, passing the complete
+runtime-generated base64 directly to the tool. Do not skip a required call
+because of an anticipated transfer limitation; act on actual tool responses.
+
 This provisional HTML checkpoint preserves useful work if later evidence
 processing is interrupted. Then publish the candidate-matched QA and text
 evidence, plus any binary evidence the GitHub integration can transfer
 exactly, and `manifest.json` to the existing private `temp` branch under:
 
 `evidence/<job-id>/lock-<lock-id>/`
+
+Publishing every required evidence file and its manifest is mandatory after
+full QA passes. Do not finish with required evidence only in local storage or
+with only the candidate checkpoint published. Make one GitHub blob call per
+required evidence file, then create the evidence tree, commit, and update the
+existing `temp` ref as instructed. If an upload call fails or returns no blob
+SHA, correct the request and retry once. If a real GitHub error persists,
+preserve the successful files and error details, resume the missing stage
+under a valid lock, and do not send the nonce yet.
 
 The manifest includes the exact `job_id` and `lock_id`, required evidence file
 paths relative to the repository root, byte counts, SHA-256 digests, creation

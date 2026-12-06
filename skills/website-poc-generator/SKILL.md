@@ -82,7 +82,7 @@ Mirror whether the source site has a contact form: if the source has none, do no
 
 Before the full browser QA, save and reread all three candidate HTML files. Run the minimum pre-upload gate against their exact bytes: each is a complete standalone HTML document; each has the assigned Forty, Landed, or Story signature; there are no template placeholders/demo copy or unsupported business claims; CSS and JavaScript are inline with no required external stylesheet, script, build step, sibling asset, or unresolved local file reference; policy-approved source image URLs may remain remote; no file upload control exists; and every form is inert with the required no-send disclosure. Correct any failure and repeat this gate. Compute and record each final byte count and SHA-256.
 
-For queue work, publish the three files together to the assigned private results path as a **provisional candidate checkpoint**: `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. Use each successful `create_blob` response's SHA in the tree; do not recompute or compare Git blob IDs. Require successful create-blob, tree, commit, and non-forced ref-update responses. This private checkpoint is not QA approval or release-ready output; the public verifier waits for the complete evidence package and nonce. Record `candidate_checkpoint: PUBLISHED` and `native_qa_status: PENDING` in the local run-state checkpoint after the ref update succeeds. Retry only a write operation that returns an error or no required response value, correcting that request once; do not retry a successful call because its returned SHA differs from a local calculation. Continue QA and checkpointing while publication proceeds.
+For queue work, **publish all three HTML files together to the assigned private results path as a required provisional candidate checkpoint immediately after the minimum pre-upload gate, before full browser QA**: `results/<result_slug>/run-<job-id>-lock-<lock-id>/`. This upload is mandatory; do not defer it until after QA or end the run with candidates only on local storage. Create one blob per file, passing the complete runtime-generated base64 payload directly to the GitHub call. Use each successful `create_blob` response's SHA in the tree; do not recompute or compare Git blob IDs. Require successful create-blob responses for all three files, then successful tree, commit, and non-forced ref-update responses. If any write returns an error or no required response value, correct that request and retry once. A presumed payload-size, encoding, transcription, or tool limitation is not a substitute for making the required call. Do not retry a successful call because its returned SHA differs from a local calculation. Record `candidate_checkpoint: PUBLISHED` and `native_qa_status: PENDING` in the local run-state checkpoint after the ref update succeeds. If an actual GitHub error persists after the corrected retry, preserve successful work and the exact error, then resume publication under a currently valid lock; do not claim the candidate checkpoint succeeded. Continue QA and checkpointing while publication proceeds.
 
 ### 4. Full native QA, review, and repair
 
@@ -101,9 +101,9 @@ output directory. Preserve the live assignment's job ID and lock ID in
 evidence. Never select or claim a different job. Acquire and retain the single
 global lock described in the worker lock reference; never write a heartbeat.
 
-After full native QA passes, freeze the candidate files and publish the
-required manifest-listed evidence and its seven-day manifest as one commit to
-the existing private `temp` branch under
+After full native QA passes, freeze the candidate files and **publish the
+complete required evidence package** and its seven-day manifest as one commit
+to the existing private `temp` branch under
 `evidence/<job-id>/lock-<lock-id>/`. Keep all verifier-required QA results
 inline in `native-qa.json`; do not split them into sidecars. For each required
 candidate or evidence file, compute the local byte count and SHA-256 needed by
@@ -113,9 +113,17 @@ SHA in the tree. Do not independently calculate Git blob IDs, compare blob
 IDs, or read files back after a successful write; the public verifier checks
 the actual committed candidate and evidence bytes against the QA and manifest
 hashes. Build commits on the existing refs and update with `force: false`.
-Require successful responses from the blob, tree, commit, and ref-update
-calls for required files. Retry once only after an explicit write error or a
-missing response value. If a ref update conflicts or times out ambiguously,
+Required evidence publication is mandatory; do not end the run with required
+evidence only on local storage or with only the HTML checkpoint published.
+Create one blob per required evidence file, passing its complete
+runtime-generated base64 payload directly to the GitHub call. Require
+successful responses from all required blob, tree, commit, and ref-update
+calls. Retry a failed or incomplete write once with a corrected request. A
+presumed payload-size, encoding, transcription, or tool limitation is not a
+substitute for making the required call. If a real GitHub error persists,
+preserve the successful writes and exact error, then resume the missing
+evidence publication under a currently valid lock; do not send the nonce.
+If a ref update conflicts or times out ambiguously,
 reread the ref to
 determine whether it succeeded or to rebuild on the latest head. Do not
 display base64 in chat.

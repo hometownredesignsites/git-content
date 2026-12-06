@@ -35,6 +35,14 @@ pre-upload gate, before full browser QA, to the assigned private results path:
 
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
+This candidate checkpoint is a required publication stage, not an optional
+recovery suggestion. Upload all three HTML files together before proceeding
+to full browser QA. Do not finish a queue run with candidate files only in
+local storage. Create one GitHub blob per file and pass the complete
+runtime-generated base64 directly to that call; do not manually transcribe,
+shorten, or reconstruct payloads. A presumed size or encoding limitation is
+not a reason to skip the call.
+
 After full QA, publish evidence to the existing private `temp` branch under:
 
 `evidence/<job-id>/lock-<lock-id>/`
@@ -47,6 +55,15 @@ in the manifest. Include the job ID and lock ID, `created_at_utc`, and an
 expired entries from the existing `temp` branch. Never create a new evidence
 branch or put customer data in the public repository.
 
+After QA passes, publishing every required manifest-listed evidence file and
+the manifest is also mandatory. Do not finish with required evidence only in
+local storage, or with only the HTML checkpoint published. Use one GitHub
+blob call per required file, then create the tree and commit on the existing
+`temp` branch. If a write explicitly fails or returns no blob SHA, correct the
+request and retry once. On a persistent actual GitHub error, preserve
+successful writes and exact error details, resume the missing stage under a
+valid lock, and withhold the nonce until both private ref updates succeed.
+
 For every file, compute its byte count and SHA-256 locally for QA or the
 manifest, base64-encode its bytes, and call `create_blob` with
 `encoding: base64`. On a successful response, use the returned blob SHA in the
@@ -56,7 +73,10 @@ worker to proceed. The public verifier is the single authority for checking
 the uploaded bytes against the candidate QA and evidence manifest. If a write
 call returns an error or no blob SHA, correct the request and retry once; do
 not retry a successful call because its SHA differs from a locally computed
-Git blob ID. Do not print base64 in chat. Screenshot retention is best-effort:
+Git blob ID. Do not print base64 in chat. Do not stop before attempting
+required HTML or evidence uploads based on an anticipated transfer problem;
+report a concrete GitHub response only after making the call. Screenshot
+retention is best-effort:
 attempt at most one upload per screenshot, passing runtime-generated base64
 directly as the tool argument without manually transcribing or reconstructing
 it. Add successful screenshot blobs under

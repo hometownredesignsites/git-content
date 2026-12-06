@@ -39,7 +39,11 @@ verification. Workers never poll the full queue or choose a customer.
    available Chromium QA, and preserve exact HTML bytes. Upload all three HTML
    files first to the private results path:
    `results/<result_slug>/run-<job-id>-lock-<lock-id>/`.
-6. Publish the required evidence package and seven-day manifest to the
+   This upload is mandatory immediately after the minimum pre-upload gate,
+   before full browser QA. Create one GitHub blob per file with its complete
+   runtime-generated base64; do not defer or skip it based on an anticipated
+   transfer issue.
+6. Publish every required evidence file and the seven-day manifest to the
    existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
    Use the GitHub integration's base64 blob operation and the returned blob
    IDs; do not independently recalculate Git blob IDs or read successful
@@ -47,7 +51,10 @@ verification. Workers never poll the full queue or choose a customer.
    direct upload attempt per screenshot, store successful copies under
    `optional-screenshots/` without listing them in the manifest, and continue
    if any screenshot cannot be uploaded. Screenshots must not delay or block
-   the required evidence commit or nonce. Do not create branches.
+   the required evidence commit or nonce. If a required upload call fails,
+   correct and retry it once; if a real error persists, preserve completed
+   writes and resume the missing publication stage under a valid lock. Do not
+   finish with required files only local, and do not create branches.
 7. After the candidate checkpoint and required evidence commit succeed,
    update only
    `git-content:worker-evidence-ready/signal.json` with a fresh random nonce.
