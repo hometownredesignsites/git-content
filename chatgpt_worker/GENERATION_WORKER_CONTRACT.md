@@ -87,6 +87,13 @@ SHA, correct the request and retry once. If a real GitHub error persists,
 preserve the successful files and error details, resume the missing stage
 under a valid lock, and do not send the nonce yet.
 
+Do not stop based on an anticipated transfer problem: make the required calls
+and report their actual responses. If a required call errors or returns no
+blob SHA, correct the request and retry once. If an actual error persists,
+include the operation and exact error, preserve completed work, and resume the
+missing publication stage under a valid lock. Send the public nonce only after
+both private commits succeed. Do not change job completion or handoff state.
+
 The manifest includes the exact `job_id` and `lock_id`, required evidence file
 paths relative to the repository root, byte counts, SHA-256 digests, creation
 time, and an expiry exactly seven days later. Do not include the manifest in

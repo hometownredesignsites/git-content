@@ -77,6 +77,14 @@ Git blob ID. Do not print base64 in chat. Do not stop before attempting
 required HTML or evidence uploads based on an anticipated transfer problem;
 report a concrete GitHub response only after making the call. Screenshot
 retention is best-effort:
+
+Do not stop based on an anticipated transfer problem: make the required calls
+and report their actual responses. If a required call errors or returns no
+blob SHA, correct the request and retry once. If an actual error persists,
+include the operation and exact error, preserve completed work, and resume the
+missing publication stage under a valid lock. Send the public nonce only after
+both private commits succeed. Do not change job completion or handoff state.
+
 attempt at most one upload per screenshot, passing runtime-generated base64
 directly as the tool argument without manually transcribing or reconstructing
 it. Add successful screenshot blobs under

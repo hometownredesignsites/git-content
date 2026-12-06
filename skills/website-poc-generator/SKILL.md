@@ -128,6 +128,13 @@ reread the ref to
 determine whether it succeeded or to rebuild on the latest head. Do not
 display base64 in chat.
 
+Do not stop based on an anticipated transfer problem: make the required calls
+and report their actual responses. If a required call errors or returns no
+blob SHA, correct the request and retry once. If an actual error persists,
+include the operation and exact error, preserve completed work, and resume the
+missing publication stage under a valid lock. Send the public nonce only after
+both private commits succeed. Do not change job completion or handoff state.
+
 Screenshot retention is optional best-effort and is not a publication gate.
 Capture and inspect screenshots locally for QA. After preparing the required
 candidate and evidence files, make at most one `create_blob` attempt per
