@@ -7,10 +7,19 @@ verification. Workers never poll the full queue or choose a customer.
 
 ## Every run
 
-1. Fetch the current `website-poc-generator` skill and this contract from
-   `hometownredesignsites/git-content:chatgpt-worker`. Read the live private
-   queue README and schemas from `hometownredesignsites/git-content-private:
-   chatgpt-worker`.
+1. Before doing any other work, fetch the current branch-head copies of this
+   task file (`chatgpt_worker/STAGGERED_DAILY_WORKER_TASK.md`), the
+   `website-poc-generator` skill
+   (`skills/website-poc-generator/SKILL.md`), and the generation worker
+   contract (`chatgpt_worker/GENERATION_WORKER_CONTRACT.md`) from
+   `hometownredesignsites/git-content:chatgpt-worker`. Follow those fetched
+   copies, not cached skill text or older saved task instructions. Record the
+   branch and commit SHA in the run checkpoint. Then read the live private
+   queue README and schemas from
+   `hometownredesignsites/git-content-private:chatgpt-worker`. Do this before
+   reading the assignment or lock. If the current public instructions cannot
+   be fetched after trying the available GitHub read routes, make no production
+   changes and report the exact failed read.
 2. Read `private_automation/queue/generation/current-todo/assignment.json`.
    If it is missing or not `assigned`, report `no assignment` and stop.
 3. Read `current-todo/in-progress.json`. If an unexpired lock exists for the

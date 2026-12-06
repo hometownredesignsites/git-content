@@ -5,6 +5,26 @@ description: Generate three source-grounded standalone HTML website proof-of-con
 
 # Website POC Generator
 
+## Refresh instructions before queue work
+
+At the start of every queued production invocation, before reading the inbox,
+checking or acquiring a lock, creating a run directory, researching, or
+generating anything, fetch the current branch-head copies of these files from
+`hometownredesignsites/git-content`, branch `chatgpt-worker`:
+
+- `skills/website-poc-generator/SKILL.md` (this skill)
+- `chatgpt_worker/STAGGERED_DAILY_WORKER_TASK.md` (worker entrypoint)
+- `chatgpt_worker/GENERATION_WORKER_CONTRACT.md`
+
+Follow the fetched files instead of cached skill text, an installed older
+copy, or saved task instructions that disagree with them. Read any linked
+reference needed for the current phase from that same branch. Record the
+branch and fetched commit SHA in the run checkpoint. This per-run refresh
+means skill changes take effect on the next worker invocation without sending
+each account a separate update message. If none of the available GitHub read
+routes can fetch the current files, do not begin production work or modify
+queue state; report the exact failed read so the instructions can be refreshed.
+
 ## Goal
 Given an existing business website URL, create exactly three independent files:
 - `candidate-forty.html`
@@ -18,7 +38,7 @@ Required: existing business website URL. If absent, ask only for the URL before 
 
 Optional: business name when unclear; additional source URLs or user facts; output directory or naming preference. Reuse facts already provided in the conversation; do not ask the user to repeat them.
 
-For a queue-worker invocation, read the current private assignment and acquire the one global `current-todo/in-progress.json` lock before production work. Set `worker_id` to a freshly generated UUID for the invocation acquiring the lock; it is not a stable runtime or account identifier. Store account display name/email separately and use `null` when unavailable. Use a separate UUID for `lock_id`. The lock has a fixed expiry; there are no epochs, heartbeats, or per-customer locks. Preserve the same job and lock IDs throughout the run. If a lock for the same still-assigned job has expired, any worker may reclaim it by replacing it atomically with fresh invocation and lock UUIDs; see [the lock protocol](references/worker-lock-protocol.md). After the minimum pre-upload gate, publish the three exact HTML files first so a later interruption does not lose them, then complete native QA and publish evidence. Checkpoint each completed phase locally so a transient tool or runtime interruption resumes at the first incomplete phase. A standalone skill run without queue context may omit queue identifiers.
+For a queue-worker invocation, after refreshing the instructions above, read the current private assignment and acquire the one global `current-todo/in-progress.json` lock before production work. Set `worker_id` to a freshly generated UUID for the invocation acquiring the lock; it is not a stable runtime or account identifier. Store account display name/email separately and use `null` when unavailable. Use a separate UUID for `lock_id`. Preserve the same job and lock IDs throughout the run. If a lock for the same still-assigned job has expired, any worker may reclaim it by replacing it atomically with fresh invocation and lock UUIDs; see [the lock protocol](references/worker-lock-protocol.md). After the minimum pre-upload gate, publish the three exact HTML files first so a later interruption does not lose them, then complete native QA and publish evidence. Checkpoint each completed phase locally so a transient tool or runtime interruption resumes at the first incomplete phase. A standalone skill run without queue context may omit queue identifiers.
 
 ## Workflow
 
@@ -30,7 +50,7 @@ This skill targets an unattended ChatGPT session. Before source research, create
 
 **Binary upload clarification:** Base64 passed as the `content` value of `create_blob` with `encoding: base64` is the approved exact-byte upload. Although the API argument is a string, this is not a UTF-8/text-file fallback. Never transcode the file to UTF-8 or display the base64 in user-facing chat. Read the local file bytes, encode them in the runtime, and supply that encoded value only in the GitHub tool call.
 
-For a queue-worker invocation, read the live private `current-todo/assignment.json` and process only that assigned customer. Acquire the single global `current-todo/in-progress.json` lock with a fresh UUID and a non-forced update to the existing private branch. The lock records the customer name and worker account display name/email when available. The same account may resume its own unexpired lock with the exact existing `lock_id`; do not rewrite a live lock or overlap another invocation in that account. If the lock is expired and still names the same assigned job, any account may atomically replace it with a fresh UUID lock using a non-forced update. If the update conflicts, reread the assignment and lock: stand down if a different unexpired lock won; if the same expired lock remains on the same assigned job, rebuild the replacement commit from the latest branch head and retry with a fresh lock ID. Never replay a stale commit, reuse or manually delete an expired lock. The lock expires 90 minutes after it starts; there is no heartbeat or renewal. This is a hard processing limit, and a worker must stop publishing once its lock is no longer current. The public dispatcher leaves expired locks and assignments in place; worker reclaim does not depend on dispatcher cleanup. The verifier owns successful completion and lock removal. Never claim another job, clear or extend a lock, inspect downstream Action runs, or update completion state.
+For a queue-worker invocation, read the live private `current-todo/assignment.json` and process only that assigned customer. Acquire the single global `current-todo/in-progress.json` lock with a fresh UUID and a non-forced update to the existing private branch. The lock records the customer name and worker account display name/email when available. The same account may resume its own unexpired lock with the exact existing `lock_id`; do not rewrite a live lock or overlap another invocation in that account. If the lock is expired and still names the same assigned job, any account may atomically replace it with a fresh UUID lock using a non-forced update. If the update conflicts, reread the assignment and lock: stand down if a different unexpired lock won; if the same expired lock remains on the same assigned job, rebuild the replacement commit from the latest branch head and retry with a fresh lock ID. Never replay a stale commit, reuse or manually delete an expired lock. The lock expires 90 minutes after it starts; there is no renewal. This is a hard processing limit, and a worker must stop publishing once its lock is no longer current. The public dispatcher leaves expired locks and assignments in place; worker reclaim does not depend on dispatcher cleanup. The verifier owns successful completion and lock removal. Never claim another job, clear or extend a lock, inspect downstream Action runs, or update completion state.
 
 If a production attempt is resumed in a different chat/account/runtime, do not require access to the previous runtime's local directory. Follow the staged production-recovery rule in the runtime capability matrix. Candidate files present without an evidence manifest or signal are a provisional checkpoint: fetch and rehash them, then finish full QA on those exact bytes; apply and upload a correction only while evidence and signal are still absent. Once full QA passes, freeze the candidate bytes and publish matching evidence. If full QA and evidence are already published but the signal is absent, verify their exact digests and send only the signal. If local work is unavailable and no reusable candidate checkpoint exists, use a verified attached package or start a fresh local run under the same live assignment after confirming the prior worker stopped. Never reuse an old local path or hash, and never change or reclaim the live assignment.
 
@@ -99,7 +119,7 @@ Follow [the ChatGPT-native deliverable and evidence contract](references/evidenc
 Save the three standalone HTML candidates and required evidence in the run
 output directory. Preserve the live assignment's job ID and lock ID in
 evidence. Never select or claim a different job. Acquire and retain the single
-global lock described in the worker lock reference; never write a heartbeat.
+global lock described in the worker lock reference.
 
 After full native QA passes, freeze the candidate files and **publish the
 complete required evidence package** and its seven-day manifest as one commit

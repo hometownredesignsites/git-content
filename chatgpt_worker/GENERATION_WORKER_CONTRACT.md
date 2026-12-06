@@ -164,8 +164,11 @@ to either repository, update the public signal, or touch content-post.
 
 ## Scheduled worker task
 
-Each worker account runs the task at its staggered daily time. On each run,
-fetch the latest public skill and this contract, inspect the current inbox and
+Each worker account runs the task at its staggered daily time. Before reading
+the inbox, acquiring a lock, or doing other production work, fetch the latest
+branch-head copies of this contract, the public skill, and
+`STAGGERED_DAILY_WORKER_TASK.md` from `git-content:chatgpt-worker`; follow those
+copies rather than cached or saved text. Then inspect the current inbox and
 global lock, and process at most one assignment. If the inbox is empty or
 another worker owns the lock, stop without writing. See
 [`STAGGERED_DAILY_WORKER_TASK.md`](STAGGERED_DAILY_WORKER_TASK.md) for the
