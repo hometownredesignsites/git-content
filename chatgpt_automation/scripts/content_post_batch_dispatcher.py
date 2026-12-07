@@ -197,8 +197,10 @@ def validate_batch_return(todo: Path, assignment: dict, task: dict) -> tuple[dic
     if not metadata_path.is_file():
         return None
     metadata = read_json(metadata_path.read_bytes())
-    identity = ("task_id", "site_slug", "batch_id", "company", "website")
+    identity = ("task_id", "site_slug", "batch_id")
     if any(metadata.get(key) != assignment.get(key) or metadata.get(key) != task.get(key) for key in identity):
+        return None
+    if any(assignment.get(key) != task.get(key) for key in ("company", "website")):
         return None
     if metadata.get("schema_version") != 1:
         return None
