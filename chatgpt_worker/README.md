@@ -41,14 +41,15 @@ and [`STAGGERED_DAILY_WORKER_TASK.md`](STAGGERED_DAILY_WORKER_TASK.md).
 - `purge-private-worker-evidence.yml` verifies nonce-triggered evidence and
   candidate publication, completes the job, clears the active lock/inbox, and
   purges expired evidence weekly from the existing private `temp` branch.
-- `content-post-slot-orchestrator.yml` handles the downstream three-slot
-  handoff after a verified job is completed. Its hourly schedule is unchanged.
+- `content-post-batch-dispatcher.yml` stages verified Forty, Landed, and Story
+  HTML together on `content-post/main`, then reconciles the shared batch inbox.
+  It runs after verified job completion and hourly as a recovery check.
 - `chatgpt-worker-high-poll.yml` adds eligible High leads to the private source
   queue; the dispatcher then makes one assignment available.
 
 Actions use `PRIVATE_RESULTS_TOKEN` for the private queue/results repository
-and the existing content-post token for slot snapshots. Do not add Actions to
-the private repository.
+and `CONTENT_POST_DISPATCH_TOKEN` to stage complete batches on `content-post/main`.
+Do not add Actions to the private repository.
 
 ## Local queue operations
 
@@ -80,11 +81,12 @@ GitHub may retain unreachable objects until its garbage collection runs.
 ## Content-post handoff
 
 After verification, `handoff_content_post.py --all-pending` stages immutable
-Forty, Landed, and Story snapshots into the existing private slot branches. It
-reserves one stable numeric-numeric batch ID, verifies exact bytes and
-metadata, then marks the generation job `handed_off`. The hourly orchestrator
-continues to reconcile those snapshots into content-post. This workflow does
-not deploy a website or modify the content-post main branch directly.
+Forty, Landed, and Story HTML plus one assignment under
+`sites/<site-slug>/queue/<batch-id>/` on `content-post/main`. It reserves one
+stable numeric-numeric batch ID, verifies exact bytes and metadata, then marks
+the generation job `handed_off`. The dispatcher places one complete batch in
+`todo-current` for a scheduled Phase 2 worker; the private content-post
+promotion workflow handles completed revisions.
 
 ## High-site intake and local simulation
 

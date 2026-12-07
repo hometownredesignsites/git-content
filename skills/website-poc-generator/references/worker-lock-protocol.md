@@ -111,4 +111,5 @@ and assignment in one non-forced private-branch update. That ref update races
 safely with lock reclaim: whichever update reaches the branch first determines
 the current state, and the loser rereads before retrying. Successful
 verification triggers the dispatcher to publish the next assignment. The
-existing content-post Action handles the three-slot handoff.
+content-post batch Action stages the three verified candidates together on
+`content-post/main` and maintains the shared `todo-current` inbox.

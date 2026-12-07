@@ -1,8 +1,8 @@
-name: Assign and reconcile content-post slots
+name: Dispatch and reconcile content-post batches
 
 on:
   schedule:
-    # Reconcile hourly as a backstop and assign at most one customer batch per Eastern calendar day.
+    # Reconcile hourly and dispatch up to three complete batches per Eastern calendar day.
     - cron: "17 * * * *"
   workflow_run:
     workflows:
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: content-post-slot-orchestrator
+  group: content-post-batch-dispatcher
   cancel-in-progress: false
 
 jobs:
@@ -61,18 +61,18 @@ jobs:
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
-      - name: Reconcile returns and assign the next slot batch
-        env:
-          SLOT_MODE: ${{ steps.mode.outputs.mode }}
-          ASSIGNMENT_TIMEZONE: America/New_York
-        run: >-
-          python chatgpt_automation/scripts/content_post_slot_orchestrator.py
-          --content-post-dir content-post
-          --mode "$SLOT_MODE"
-          --timezone "$ASSIGNMENT_TIMEZONE"
-
-      - name: Hand off completed ChatGPT generations to all three slots
+      - name: Stage completed ChatGPT generation batches on content-post main
         env:
           PRIVATE_RESULTS_TOKEN: ${{ secrets.PRIVATE_RESULTS_TOKEN }}
           CONTENT_POST_DISPATCH_TOKEN: ${{ secrets.CONTENT_POST_DISPATCH_TOKEN }}
         run: python chatgpt_worker/scripts/handoff_content_post.py --all-pending
+
+      - name: Reconcile batch inbox and dispatch the next complete batch
+        env:
+          BATCH_MODE: ${{ steps.mode.outputs.mode }}
+          ASSIGNMENT_TIMEZONE: America/New_York
+        run: >-
+          python chatgpt_automation/scripts/content_post_batch_dispatcher.py
+          --content-post-dir content-post
+          --mode "$BATCH_MODE"
+          --timezone "$ASSIGNMENT_TIMEZONE"

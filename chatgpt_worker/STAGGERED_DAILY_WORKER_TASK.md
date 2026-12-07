@@ -69,7 +69,8 @@ verification. Workers never poll the full queue or choose a customer.
    `git-content:worker-evidence-ready/signal.json` with a fresh random nonce.
    Stop after that push. The public Actions verifier checks the package,
    completes the job, removes the matching lock and assignment, and triggers
-   the next dispatch. The existing content-post workflow handles slot handoff.
+   the next dispatch. The batch dispatcher stages the three verified candidates
+   together on `content-post/main` and maintains the shared `todo-current` inbox.
 
 ## Resume and interruption
 

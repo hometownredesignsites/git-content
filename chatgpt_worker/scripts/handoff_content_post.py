@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Stage a completed three-candidate batch on the existing private slot branches."""
+"""Stage a complete generation result as one immutable batch on content-post/main."""
 
 from __future__ import annotations
 
 import argparse
 import base64
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,8 +24,7 @@ from chatgpt_worker.git_store import GitJobStore, GitStoreError  # noqa: E402
 from chatgpt_worker.queue import FINAL_FILES, QueueConflict  # noqa: E402
 
 
-SLOT_BRANCHES = {1: "chatgpt-slot1", 2: "chatgpt-slot2", 3: "chatgpt-slot3"}
-SLOT_KEYS = {1: "forty", 2: "landed", 3: "story"}
+CANDIDATE_KEYS = {1: "forty", 2: "landed", 3: "story"}
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BATCH_RE = re.compile(r"[0-9]+-[0-9]+")
 PRIVATE_REMOTE = "https://github.com/hometownredesignsites/git-content-private.git"
@@ -65,7 +65,7 @@ def configure_github_credentials() -> None:
         (CONTENT_POST_REMOTE, os.environ.get("CONTENT_POST_DISPATCH_TOKEN", "")),
     )
     if not any(token for _remote, token in tokens):
-        return  # Local/manual runs may use the user's configured Git credential helper.
+        return
     if any(not token for _remote, token in tokens):
         raise GitStoreError("Required private repository credentials are unavailable.")
     try:
@@ -81,6 +81,14 @@ def configure_github_credentials() -> None:
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
 
+def read_json(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def git_bytes(repo: Path, *args: str) -> bytes:
     try:
         result = subprocess.run(["git", *args], cwd=repo, stdout=subprocess.PIPE,
@@ -92,55 +100,12 @@ def git_bytes(repo: Path, *args: str) -> bytes:
     return result.stdout
 
 
-def read_json(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def slot_metadata(slot: int, *, slug: str, company: str, website: str,
-                  batch_id: str, queued_at: str, job_id: str,
-                  artifact_commit: str, filename: str) -> dict:
-    return {
-        "schema_version": 1,
-        "company": company,
-        "website": website,
-        "site_slug": slug,
-        "slot": slot,
-        "branch": SLOT_BRANCHES[slot],
-        "batch_id": batch_id,
-        "source_run": job_id,
-        "source_commit": artifact_commit,
-        "source_candidate": filename,
-        "queued_at_utc": queued_at,
-    }
-
-
-def verify_slot_snapshot(repo: Path, slot: int, *, slug: str, batch_id: str,
-                         html: bytes, metadata: dict) -> None:
-    """Independently fetch the remote branch and verify its immutable snapshot."""
-    branch = SLOT_BRANCHES[slot]
-    git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    base = f"sites/{slug}/queue/{batch_id}"
-    saved_html = git_bytes(repo, "show", f"refs/remotes/origin/{branch}:{base}/index.html")
-    saved_metadata_bytes = git_bytes(repo, "show", f"refs/remotes/origin/{branch}:{base}/metadata.json")
-    try:
-        saved_metadata = json.loads(saved_metadata_bytes)
-    except json.JSONDecodeError as error:
-        raise QueueConflict(f"Slot {slot} metadata readback is invalid.") from error
-    if saved_html != html or saved_metadata != metadata:
-        raise QueueConflict(f"Slot {slot} remote snapshot failed exact readback verification.")
-
-
 def stage_exact_html(repo: Path, path: Path) -> None:
     relative = path.relative_to(repo).as_posix()
-    content = path.read_bytes()
     try:
         blob = subprocess.run(
             ["git", "hash-object", "-w", "--no-filters", "--stdin"], cwd=repo,
-            input=content, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            input=path.read_bytes(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             check=False, timeout=120,
         )
     except subprocess.TimeoutExpired as error:
@@ -164,13 +129,6 @@ def safe_repo_path(repo: Path, relative: Path) -> Path:
     return target
 
 
-def remote_batch_order(value: str) -> tuple[int, int]:
-    if not BATCH_RE.fullmatch(value):
-        return (-1, -1)
-    left, right = value.split("-", 1)
-    return int(left), int(right)
-
-
 def content_post_slug(website: str) -> str:
     parsed = urlsplit(website if "://" in website else "https://" + website)
     host = (parsed.hostname or "").lower().removeprefix("www.")
@@ -180,100 +138,115 @@ def content_post_slug(website: str) -> str:
     return slug
 
 
-def select_branch(repo: Path, branch: str) -> str:
-    exists = git(repo, "ls-remote", "--heads", "origin", f"refs/heads/{branch}", check=False)
-    if exists.returncode:
-        raise GitStoreError("Could not inspect a content-post slot branch.")
-    if exists.stdout.strip():
-        git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-        git(repo, "switch", "--quiet", "--force-create", branch, f"origin/{branch}")
-    else:
-        git(repo, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
-        git(repo, "switch", "--quiet", "--force-create", branch, "origin/main")
-    return git(repo, "rev-parse", "HEAD").stdout.strip()
+def valid_html(data: bytes) -> bool:
+    try:
+        source = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    return bool(re.search(r"(?is)(<!doctype\s+html|<html\b)", source)
+                and re.search(r"(?is)</html>\s*$", source))
 
 
-def stage_slot(repo: Path, remote_url: str, slot: int, *, slug: str, company: str,
-               website: str, batch_id: str, queued_at: str, job_id: str,
-               artifact_commit: str, filename: str, html: bytes, retries: int = 5) -> None:
-    branch = SLOT_BRANCHES[slot]
-    metadata = slot_metadata(slot, slug=slug, company=company, website=website,
-                             batch_id=batch_id, queued_at=queued_at, job_id=job_id,
-                             artifact_commit=artifact_commit, filename=filename)
-    metadata_text = json.dumps(metadata, indent=2, ensure_ascii=False) + "\n"
-    site_rel = Path("sites") / slug
-    queue_rel = site_rel / "queue" / batch_id
+def checkout_main(repo: Path) -> None:
+    git(repo, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    git(repo, "switch", "--quiet", "--force-create", "main", "origin/main")
+
+
+def verify_batch_snapshot(repo: Path, queue_rel: Path, assignment: dict,
+                          html_by_number: dict[int, bytes]) -> None:
+    git(repo, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    ref = "refs/remotes/origin/main"
+    base = queue_rel.as_posix()
+    try:
+        saved_assignment = json.loads(git_bytes(repo, "show", f"{ref}:{base}/assignment.json"))
+    except json.JSONDecodeError as error:
+        raise QueueConflict("Content-post main batch assignment readback is invalid.") from error
+    if saved_assignment != assignment:
+        raise QueueConflict("Content-post main batch assignment failed exact readback verification.")
+    for number, expected in html_by_number.items():
+        saved = git_bytes(repo, "show", f"{ref}:{base}/concept-{number}.html")
+        if saved != expected:
+            raise QueueConflict(f"Content-post main candidate {number} failed exact readback verification.")
+
+
+def stage_batch(repo: Path, *, slug: str, company: str, website: str, batch_id: str,
+                queued_at: str, job_id: str, artifact_commit: str,
+                candidates: dict[str, dict], artifacts: dict[str, bytes], retries: int = 5) -> None:
+    if not BATCH_RE.fullmatch(batch_id):
+        raise QueueConflict("Content-post batch ID has an invalid format.")
+    queue_rel = Path("sites") / slug / "queue" / batch_id
+    html_by_number: dict[int, bytes] = {}
+    candidate_records = {}
+    for number, key in CANDIDATE_KEYS.items():
+        html = artifacts.get(key)
+        source = candidates.get(key, {})
+        filename = FINAL_FILES[key]
+        if source.get("filename") != filename or source.get("qa_status") != "PASS":
+            raise QueueConflict(f"Completed result metadata is invalid for candidate {number}.")
+        if not isinstance(html, bytes) or not valid_html(html):
+            raise QueueConflict(f"Completed result is missing valid HTML for candidate {number}.")
+        digest = hashlib.sha256(html).hexdigest()
+        if source.get("sha256") != digest or source.get("bytes") != len(html):
+            raise QueueConflict(f"Completed result digest does not match candidate {number} bytes.")
+        html_by_number[number] = html
+        candidate_records[str(number)] = {
+            "input_file": f"concept-{number}.html",
+            "source_candidate": filename,
+            "source_run": job_id,
+            "source_commit": artifact_commit,
+            "source_sha256": digest,
+        }
+    assignment = {
+        "schema_version": 1,
+        "task_id": f"{slug}--{batch_id}",
+        "site_slug": slug,
+        "company": company,
+        "website": website,
+        "batch_id": batch_id,
+        "source_run": job_id,
+        "source_commit": artifact_commit,
+        "queued_at_utc": queued_at,
+        "candidates": candidate_records,
+    }
+
     for attempt in range(retries):
-        base = select_branch(repo, branch)
-        queue_html = safe_repo_path(repo, queue_rel / "index.html")
-        queue_metadata = safe_repo_path(repo, queue_rel / "metadata.json")
-        draft = safe_repo_path(repo, site_rel / "draft")
-        has_html = queue_html.exists()
-        has_metadata = queue_metadata.exists()
-        if has_html or has_metadata:
-            if not (has_html and has_metadata):
-                raise QueueConflict(f"Immutable slot {slot} snapshot is incomplete; refusing to replace it.")
-            if queue_html.read_bytes() != html or read_json(queue_metadata) != metadata:
-                raise QueueConflict(f"Immutable slot {slot} snapshot conflicts with this handoff batch.")
-            verify_slot_snapshot(repo, slot, slug=slug, batch_id=batch_id,
-                                 html=html, metadata=metadata)
+        checkout_main(repo)
+        paths = {
+            "assignment": safe_repo_path(repo, queue_rel / "assignment.json"),
+            **{str(number): safe_repo_path(repo, queue_rel / f"concept-{number}.html")
+               for number in (1, 2, 3)},
+        }
+        present = [path.exists() for path in paths.values()]
+        if any(present):
+            if not all(present):
+                raise QueueConflict("Immutable content-post batch is incomplete; refusing to replace it.")
+            if read_json(paths["assignment"]) != assignment or any(
+                    paths[str(number)].read_bytes() != html_by_number[number] for number in (1, 2, 3)):
+                raise QueueConflict("Immutable content-post batch conflicts with this generation result.")
+            verify_batch_snapshot(repo, queue_rel, assignment, html_by_number)
             return
 
-        draft_html = draft / "index.html"
-        draft_metadata = draft / "metadata.json"
-        update_draft = not draft_html.exists() and not draft_metadata.exists()
-        if draft_html.exists() != draft_metadata.exists():
-            raise QueueConflict(f"Current slot {slot} draft has incomplete metadata; refusing to replace it.")
-        if draft_html.exists():
-            current = read_json(draft_metadata)
-            if not current:
-                raise QueueConflict(f"Current slot {slot} draft metadata is invalid; refusing to replace it.")
-            current_batch = str(current.get("batch_id", ""))
-            if current_batch == batch_id:
-                if draft_html.read_bytes() != html or current != metadata:
-                    raise QueueConflict(f"Current slot {slot} draft conflicts with its batch snapshot.")
-                update_draft = False
-            else:
-                update_draft = remote_batch_order(current_batch) <= remote_batch_order(batch_id)
-
-        safe_repo_path(repo, queue_rel).mkdir(parents=True, exist_ok=True)
-        queue_html.write_bytes(html)
-        queue_metadata.write_text(metadata_text, encoding="utf-8")
-        if update_draft:
-            draft.mkdir(parents=True, exist_ok=True)
-            safe_repo_path(repo, site_rel / "draft" / "index.html").write_bytes(html)
-            safe_repo_path(repo, site_rel / "draft" / "metadata.json").write_text(metadata_text, encoding="utf-8")
-
-        exact_html_paths = [queue_html]
-        metadata_paths = [f"{queue_rel.as_posix()}/metadata.json"]
-        if update_draft:
-            exact_html_paths.append(safe_repo_path(repo, site_rel / "draft" / "index.html"))
-            metadata_paths.append(f"{(site_rel / 'draft' / 'metadata.json').as_posix()}")
-        for html_path in exact_html_paths:
-            stage_exact_html(repo, html_path)
-        git(repo, "add", "--", *metadata_paths)
+        paths["assignment"].parent.mkdir(parents=True, exist_ok=True)
+        for number in (1, 2, 3):
+            paths[str(number)].write_bytes(html_by_number[number])
+            stage_exact_html(repo, paths[str(number)])
+        paths["assignment"].write_text(json.dumps(assignment, indent=2, ensure_ascii=False) + "\n",
+                                       encoding="utf-8")
+        git(repo, "add", "--", (queue_rel / "assignment.json").as_posix())
         if git(repo, "diff", "--cached", "--quiet", check=False).returncode == 0:
-            verify_slot_snapshot(repo, slot, slug=slug, batch_id=batch_id,
-                                 html=html, metadata=metadata)
+            verify_batch_snapshot(repo, queue_rel, assignment, html_by_number)
             return
         git(repo, "-c", "user.name=ChatGPT Worker Publisher", "-c",
             "user.email=chatgpt-worker-publisher@users.noreply.github.com",
-            "commit", "--quiet", "-m", f"content-post: stage slot {slot} batch {batch_id}")
-        pushed = git(repo, "push", "origin", f"HEAD:refs/heads/{branch}", check=False)
+            "commit", "--quiet", "-m", f"content-post: stage {slug} batch {batch_id}")
+        pushed = git(repo, "push", "origin", "HEAD:refs/heads/main", check=False)
         if pushed.returncode == 0:
-            verify_slot_snapshot(repo, slot, slug=slug, batch_id=batch_id,
-                                 html=html, metadata=metadata)
+            verify_batch_snapshot(repo, queue_rel, assignment, html_by_number)
             return
-        remote = git(repo, "ls-remote", "origin", f"refs/heads/{branch}", check=False)
-        if remote.returncode:
-            raise GitStoreError("Could not verify content-post slot branch after a rejected push.")
-        remote_head = remote.stdout.split()[0] if remote.stdout.strip() else ""
-        if remote_head == base:
-            raise GitStoreError(f"Content-post slot {slot} push failed without a concurrent branch update.")
         if attempt + 1 == retries:
             break
         time.sleep(1)
-    raise GitStoreError(f"Content-post slot {slot} branch kept advancing; handoff remains pending.")
+    raise GitStoreError("Content-post main kept advancing; batch handoff remains pending.")
 
 
 def stage_all(remote_url: str, job: dict, artifacts: dict[str, bytes], batch_id: str,
@@ -299,15 +272,9 @@ def stage_all(remote_url: str, job: dict, artifacts: dict[str, bytes], batch_id:
             raise GitStoreError("Content-post clone exceeded its time limit.") from error
         if cloned.returncode:
             raise GitStoreError("Could not open the private content-post repository.")
-        for slot in (1, 2, 3):
-            key = SLOT_KEYS[slot]
-            filename = FINAL_FILES[key]
-            html = artifacts.get(key)
-            if not isinstance(html, bytes) or not html:
-                raise QueueConflict(f"Completed private result is missing slot {slot} bytes.")
-            stage_slot(checkout, remote_url, slot, slug=slug, company=company, website=website,
-                       batch_id=batch_id, queued_at=queued_at, job_id=job["job_id"],
-                       artifact_commit=artifact_commit, filename=filename, html=html)
+        stage_batch(checkout, slug=slug, company=company, website=website, batch_id=batch_id,
+                    queued_at=queued_at, job_id=str(job["job_id"]), artifact_commit=artifact_commit,
+                    candidates=job["result"]["candidates"], artifacts=artifacts)
 
 
 def handoff_one(store: GitJobStore, job_id: str, content_post_remote: str) -> dict:
@@ -323,7 +290,7 @@ def handoff_one(store: GitJobStore, job_id: str, content_post_remote: str) -> di
         "status": finished.get("handoff", {}).get("status"),
         "job_id": job_id,
         "content_post_batch_id": batch_id,
-        "slots_staged": 3,
+        "candidates_staged": 3,
     }
 
 

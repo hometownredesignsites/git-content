@@ -155,8 +155,9 @@ content-post handoff. The public verifier validates the current lock, the
 seven-day evidence manifest, all evidence hashes, native QA, and exact bytes of
 the three candidates. It then completes the job and removes the matching lock
 and assignment. Successful verification triggers the public dispatcher to
-publish the next eligible job. The existing public content-post workflow
-handles the three-slot handoff.
+publish the next eligible job. The content-post batch workflow stages the
+three verified candidates together on `content-post/main` and maintains the
+shared `todo-current` inbox.
 
 ## Simulation
 
