@@ -29,9 +29,14 @@ def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     return result
 
 
-def read_json(data: bytes | None) -> dict:
+def read_json(data: bytes | Path | None) -> dict:
     if data is None:
         return {}
+    if isinstance(data, Path):
+        try:
+            data = data.read_bytes()
+        except OSError:
+            return {}
     try:
         value = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError):
