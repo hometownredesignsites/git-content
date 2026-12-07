@@ -126,21 +126,23 @@ class GitJobStore:
             return value
 
     @staticmethod
-    def _assert_live_lock(checkout: Path, job_id: str, lock_id: str, now: datetime) -> dict[str, Any]:
+    def _assert_live_lock(checkout: Path, job_id: str, lock_id: str, now: datetime,
+                          *, allow_expired: bool = False) -> dict[str, Any]:
         try:
             lock = json.loads(checkout.joinpath(*IN_PROGRESS.parts).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise QueueConflict("The current in-progress lock is missing or invalid.") from error
         if (not isinstance(lock, dict) or lock.get("job_id") != job_id or lock.get("lock_id") != lock_id
-                or parse_time(lock.get("expires_at_utc")) <= now):
+                or (not allow_expired and parse_time(lock.get("expires_at_utc")) <= now)):
             raise QueueConflict("The current in-progress lock does not match this worker or has expired.")
         return lock
 
     def _read_lock_for_job(self, job_id: str, lock_id: str,
-                           now: datetime | None = None) -> dict[str, Any]:
+                           now: datetime | None = None, *, allow_expired: bool = False) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="chatgpt-worker-lock-read-") as temp:
             checkout = self._clone(Path(temp), "repo")
-            return self._assert_live_lock(checkout, job_id, lock_id, now or datetime.now(timezone.utc))
+            return self._assert_live_lock(checkout, job_id, lock_id, now or datetime.now(timezone.utc),
+                                          allow_expired=allow_expired)
 
     def acquire_lock(self, job_id: str, worker_id: str, now: datetime | None = None,
                      lock_id: str | None = None, worker_display_name: str | None = None,
@@ -245,7 +247,7 @@ class GitJobStore:
 
     def update_job(self, job_id: str, transition: Callable[[dict[str, Any]], dict[str, Any]],
                    validate: Callable[[Path, dict[str, Any], dict[str, Any]], None] | None = None,
-                   expected_lock_id: str | None = None) -> dict[str, Any]:
+                   expected_lock_id: str | None = None, *, allow_expired_lock: bool = False) -> dict[str, Any]:
         """Apply a deterministic transition and commit it only if the read head wins CAS."""
         relative = self._job_path(job_id)
         last_error = ""
@@ -272,13 +274,14 @@ class GitJobStore:
                 assignment_path = checkout.joinpath(*CURRENT_TODO.parts)
                 if expected_lock_id is not None:
                     now = datetime.now(timezone.utc)
-                    lock = self._assert_live_lock(checkout, job_id, expected_lock_id, now)
+                    lock = self._assert_live_lock(checkout, job_id, expected_lock_id, now,
+                                                  allow_expired=allow_expired_lock)
                     if updated.get("status") == "completed":
                         try:
                             assignment = json.loads(assignment_path.read_text(encoding="utf-8"))
                         except (OSError, json.JSONDecodeError) as error:
                             raise QueueConflict("The current assignment is missing or invalid.") from error
-                        if assignment.get("job_id") != job_id:
+                        if assignment.get("status") != "assigned" or assignment.get("job_id") != job_id:
                             raise QueueConflict("The current assignment no longer matches this job.")
                         lock_path.unlink()
                         assignment_path.unlink()
@@ -436,14 +439,19 @@ class GitJobStore:
         def transition(current: dict[str, Any]) -> dict[str, Any]:
             if current.get("status") == "completed" and current.get("result") == result_record:
                 return current
-            lock = self._read_lock_for_job(job_id, lock_id, now)
-            return complete(current, lock, now or datetime.now(timezone.utc), result_record)
+            # An expired lock may still finalize already-published work only while
+            # this exact lock remains current. update_job checks that identity in
+            # the same branch snapshot used for its non-force CAS push.
+            lock = self._read_lock_for_job(job_id, lock_id, now, allow_expired=True)
+            return complete(current, lock, now or datetime.now(timezone.utc), result_record,
+                            allow_expired_lock=True)
 
         return self.update_job(
             job_id,
             transition,
             verify,
             expected_lock_id=lock_id,
+            allow_expired_lock=True,
         )
 
     def publish_artifacts(self, job_id: str, lock_id: str, run_path: str,

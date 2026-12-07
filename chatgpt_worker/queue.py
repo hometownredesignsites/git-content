@@ -84,12 +84,12 @@ def make_lock(job_id: str, customer_key: str, customer_name: str, worker_id: str
 
 
 def complete(job: dict[str, Any], lock: dict[str, Any], now: datetime,
-             result_record: dict[str, Any]) -> dict[str, Any]:
+             result_record: dict[str, Any], *, allow_expired_lock: bool = False) -> dict[str, Any]:
     if job.get("job_id") != lock.get("job_id") or job.get("status") != "assigned":
         raise QueueConflict("Job is not the active assigned job")
     if result_record.get("lock_id") != lock.get("lock_id"):
         raise QueueConflict("Result does not match the current lock ID")
-    if parse_time(lock.get("expires_at_utc")) <= now:
+    if not allow_expired_lock and parse_time(lock.get("expires_at_utc")) <= now:
         raise QueueConflict("In-progress lock has expired")
     if not isinstance(result_record, dict) or result_record.get("qa_status") != "PASS":
         raise QueueConflict("Only a complete PASS result can finish a generation job")

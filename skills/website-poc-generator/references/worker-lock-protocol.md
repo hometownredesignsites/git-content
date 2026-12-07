@@ -100,10 +100,15 @@ worker can replace it directly. If no lock and no assignment exist, the
 dispatcher assigns one job. A pending assignment remains in the inbox until a
 worker acquires or reclaims the global lock.
 
-The public evidence verifier accepts a manifest only when its `job_id` and
-`lock_id` match both the current assignment and unexpired lock. It verifies all
-manifest digests, passing native QA, and all three candidate bytes. It then
-marks the job complete and removes the matching lock and assignment in one
-private-branch update. Successful verification triggers the dispatcher to
-publish the next assignment. The existing content-post Action handles the
-three-slot handoff.
+The public evidence verifier accepts a manifest when its `job_id` and `lock_id`
+match the current assigned job and the exact lock still in the inbox. Lock
+expiry alone does not block verification: expiry controls worker overlap and
+reclaim, while the verifier validates already-published work. If a worker has
+replaced the lock, the old lock ID no longer matches and its package is rejected.
+The verifier checks all manifest digests, passing native QA, and all three
+candidate bytes. It then marks the job complete and removes the matching lock
+and assignment in one non-forced private-branch update. That ref update races
+safely with lock reclaim: whichever update reaches the branch first determines
+the current state, and the loser rereads before retrying. Successful
+verification triggers the dispatcher to publish the next assignment. The
+existing content-post Action handles the three-slot handoff.

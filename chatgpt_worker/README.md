@@ -69,7 +69,9 @@ seven-day evidence package to `temp` under
 `evidence/<job-id>/lock-<lock-id>/`. The public verifier checks the same
 current lock, every evidence digest, native QA, and candidate bytes before
 completing the job. Workers may replace only expired locks using a fresh lock
-ID; the verifier removes the current lock after successful completion.
+ID. Lock expiry does not block verification while the exact lock ID remains
+current; a replacement lock fences the older package. The verifier removes the
+current lock after successful completion.
 
 The weekly retention Action rewrites only the dedicated `temp` branch to prune
 expired evidence. This removes expired data from reachable branch history;

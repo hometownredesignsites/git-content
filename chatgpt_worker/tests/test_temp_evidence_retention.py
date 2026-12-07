@@ -9,11 +9,38 @@ import tempfile
 import unittest
 from uuid import uuid4
 
+from chatgpt_worker.queue import QueueConflict, complete
 from chatgpt_worker.scripts.purge_temp_evidence import PurgeError, purge
+from chatgpt_worker.scripts.discover_temp_evidence import discover
 from chatgpt_worker.scripts.verify_temp_evidence import verify
 
 
 class TempEvidenceRetentionTests(unittest.TestCase):
+    def test_verified_completion_may_use_expired_but_current_lock(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        job_id, lock_id = str(uuid4()), str(uuid4())
+        lock = {"job_id": job_id, "lock_id": lock_id,
+                "expires_at_utc": "2026-12-06T23:00:00Z"}
+        result = {
+            "lock_id": lock_id,
+            "qa_status": "PASS",
+            "candidates": {
+                slot: {"filename": filename, "qa_status": "PASS", "bytes": 1,
+                       "sha256": hashlib.sha256(slot.encode()).hexdigest()}
+                for slot, filename in {
+                    "forty": "candidate-forty.html",
+                    "landed": "candidate-landed.html",
+                    "story": "candidate-story.html",
+                }.items()
+            },
+        }
+        job = {"job_id": job_id, "status": "assigned", "handoff": {"status": "not_ready"}}
+        with self.assertRaises(QueueConflict):
+            complete(job, lock, now, result)
+        completed = complete(job, lock, now, result, allow_expired_lock=True)
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(completed["handoff"]["status"], "pending")
+
     def test_verify_requires_current_lock_and_exact_evidence_digests(self):
         with tempfile.TemporaryDirectory(prefix="temp-evidence-verify-") as temp:
             root = Path(temp)
@@ -23,8 +50,11 @@ class TempEvidenceRetentionTests(unittest.TestCase):
             inbox.mkdir(parents=True)
             (inbox / "assignment.json").write_text(json.dumps({"status": "assigned", "job_id": job_id}), encoding="utf-8")
             (inbox / "in-progress.json").write_text(json.dumps({
-                "job_id": job_id, "lock_id": lock_id, "expires_at_utc": "2026-11-28T01:00:00Z",
+                "job_id": job_id, "lock_id": lock_id, "expires_at_utc": "2026-11-27T23:00:00Z",
             }), encoding="utf-8")
+            jobs = root / "private_automation/queue/generation/jobs"
+            jobs.mkdir(parents=True)
+            (jobs / f"{job_id}.json").write_text(json.dumps({"job_id": job_id, "status": "assigned"}), encoding="utf-8")
             evidence = root / "evidence" / job_id / f"lock-{lock_id}"
             evidence.mkdir(parents=True)
             qa = json.dumps({"job_id": job_id, "lock_id": lock_id,
@@ -37,9 +67,23 @@ class TempEvidenceRetentionTests(unittest.TestCase):
                            "bytes": len(qa), "sha256": hashlib.sha256(qa).hexdigest()}],
             }
             (evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            # Expiry is a worker-overlap boundary. The verifier can still
+            # finalize while this exact lock remains current.
             verify(root, root, job_id, lock_id, now)
+            matrix = discover(root, root, "private-head", "temp-head")
+            self.assertEqual(matrix["include"][0]["lock_id"], lock_id)
             with self.assertRaises(PurgeError):
                 verify(root, root, job_id, str(uuid4()), now)
+            (inbox / "in-progress.json").write_text(json.dumps({
+                "job_id": job_id, "lock_id": str(uuid4()), "expires_at_utc": "2026-11-28T01:00:00Z",
+            }), encoding="utf-8")
+            # A replacement lock fences evidence published under the old lock.
+            with self.assertRaises(PurgeError):
+                verify(root, root, job_id, lock_id, now)
+            self.assertEqual(discover(root, root, "private-head", "temp-head"), {"include": []})
+            (inbox / "in-progress.json").write_text(json.dumps({
+                "job_id": job_id, "lock_id": lock_id, "expires_at_utc": "2026-11-27T23:00:00Z",
+            }), encoding="utf-8")
             (evidence / "native-qa.json").write_bytes(b"altered")
             with self.assertRaises(PurgeError):
                 verify(root, root, job_id, lock_id, now)

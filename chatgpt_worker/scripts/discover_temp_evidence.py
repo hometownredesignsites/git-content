@@ -4,23 +4,15 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-import re
 import sys
 from uuid import UUID
 
-from chatgpt_worker.scripts.purge_temp_evidence import PurgeError, parse_utc
-
-
-LOCK_RE = re.compile(r"lock-([0-9a-f-]{36})\Z")
-
 
 def discover(private_root: Path, evidence_root: Path, private_commit: str,
-             evidence_commit: str, now: datetime | None = None) -> dict[str, list[dict[str, object]]]:
-    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+             evidence_commit: str) -> dict[str, list[dict[str, object]]]:
     inbox = private_root / "private_automation/queue/generation/current-todo"
     try:
         assignment = json.loads((inbox / "assignment.json").read_text(encoding="utf-8"))
@@ -34,9 +26,14 @@ def discover(private_root: Path, evidence_root: Path, private_commit: str,
     try:
         UUID(job_id)
         UUID(lock_id)
-        if parse_utc(lock.get("expires_at_utc")) <= now:
-            return {"include": []}
-    except (PurgeError, ValueError, TypeError):
+    except (ValueError, TypeError):
+        return {"include": []}
+    job_path = private_root / "private_automation/queue/generation/jobs" / f"{job_id}.json"
+    try:
+        job = json.loads(job_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"include": []}
+    if not isinstance(job, dict) or job.get("job_id") != job_id or job.get("status") != "assigned":
         return {"include": []}
     manifest_path = evidence_root / "evidence" / job_id / f"lock-{lock_id}" / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
@@ -62,7 +59,7 @@ def main() -> int:
         with args.github_output.open("a", encoding="utf-8", newline="\n") as output:
             output.write(f"matrix={encoded}\n")
             output.write(f"has_work={'true' if matrix['include'] else 'false'}\n")
-    except (OSError, PurgeError, ValueError, TypeError) as error:
+    except (OSError, ValueError, TypeError) as error:
         print(f"Temp evidence discovery failed: {error}", file=sys.stderr)
         return 1
     print(f"Discovered {len(matrix['include'])} live evidence package(s).")

@@ -34,9 +34,13 @@ from the latest branch head and retry with a fresh lock ID. Never replay a
 stale commit. The expired lock is never
 reused, extended, or manually deleted. Once replaced, the old `lock_id` no
 longer authorizes publication or completion. The public dispatcher leaves an
-expired lock and its assignment in place for a worker to reclaim. The verifier
-checks the live `job_id` and `lock_id`, then marks the job complete and removes
-the matching lock and inbox assignment in one update.
+expired lock and its assignment in place for a worker to reclaim. Lock expiry
+only controls worker overlap and reclaim; it does not invalidate already
+published work. The verifier accepts evidence while its `job_id` and `lock_id`
+still match the current assigned job and current lock, even when that lock has
+expired. It rejects the evidence as soon as a worker replaces the lock. The
+verifier then marks the job complete and removes the matching lock and inbox
+assignment in one non-forced update, so completion safely races with reclaim.
 
 Every run saves its job ID, lock ID, output directory, candidate digests, and
 completed phases in `evidence/run-state.json`. A retry by the same account may

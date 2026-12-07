@@ -27,9 +27,15 @@ def verify(private_root: Path, evidence_root: Path, job_id: str, lock_id: str,
     except (OSError, json.JSONDecodeError) as error:
         raise PurgeError("The current assignment or in-progress lock is missing or invalid.") from error
     if (assignment.get("status") != "assigned" or assignment.get("job_id") != job_id
-            or lock.get("job_id") != job_id or lock.get("lock_id") != lock_id
-            or parse_utc(lock.get("expires_at_utc")) <= now):
-        raise PurgeError("Evidence does not match the current unexpired in-progress lock.")
+            or lock.get("job_id") != job_id or lock.get("lock_id") != lock_id):
+        raise PurgeError("Evidence does not match the current assignment and in-progress lock.")
+    job_path = private_root / "private_automation/queue/generation/jobs" / f"{job_id}.json"
+    try:
+        job = json.loads(job_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise PurgeError("The matching generation job is missing or invalid.") from error
+    if not isinstance(job, dict) or job.get("job_id") != job_id or job.get("status") != "assigned":
+        raise PurgeError("The generation job is no longer assigned for verification.")
     base = evidence_root / "evidence" / job_id / f"lock-{lock_id}"
     manifest_path = base / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
