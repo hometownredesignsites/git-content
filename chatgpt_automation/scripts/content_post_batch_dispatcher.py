@@ -293,6 +293,55 @@ def ensure_active_inbox(repo: Path, ledger: dict) -> bool:
     return True
 
 
+def recover_active_inbox(repo: Path, ledger: dict, timezone_name: str) -> bool:
+    """Restore ledger assignment state when an inbox commit outlived its ledger update."""
+    if ledger.get("active_task_id"):
+        return False
+    todo = repo / "todo-current"
+    assignment_path = todo / "assignment.json"
+    if not assignment_path.is_file():
+        return False
+    assignment = read_json(assignment_path.read_bytes())
+    task_id = str(assignment.get("task_id", ""))
+    task = ledger.get("tasks", {}).get(task_id)
+    if not task or task.get("status") not in {"queued", "assigned"}:
+        return False
+    for field in ("task_id", "site_slug", "batch_id", "company", "website"):
+        if assignment.get(field) != task.get(field):
+            return False
+    claim = read_json(todo / "claim.json") if (todo / "claim.json").is_file() else {}
+    if claim.get("task_id") != task_id or claim.get("status") not in {"unclaimed", "claimed", "returned"}:
+        return False
+    source_assignment_path = repo / "sites" / task["site_slug"] / "queue" / task["batch_id"] / "assignment.json"
+    source_assignment = read_json(source_assignment_path) if source_assignment_path.is_file() else {}
+    if source_assignment.get("task_id") != task_id:
+        return False
+    for number in (1, 2, 3):
+        queued = queued_candidate(source_assignment_path, source_assignment, number)
+        input_path = todo / "inputs" / f"concept-{number}.html"
+        if queued is None or not input_path.is_file() or input_path.read_bytes() != queued:
+            return False
+
+    assigned_at = str(assignment.get("assigned_at_utc", "")) or utc_now()
+    task["status"] = "assigned"
+    task["assigned_at_utc"] = assigned_at
+    for number in (1, 2, 3):
+        candidate = task.setdefault("candidates", {}).setdefault(str(number), {})
+        if candidate.get("status") == "queued":
+            candidate["status"] = "assigned"
+        candidate.setdefault("assigned_at_utc", assigned_at)
+    ledger["active_task_id"] = task_id
+    try:
+        assigned_day = datetime.fromisoformat(assigned_at.replace("Z", "+00:00")).astimezone(
+            ZoneInfo(timezone_name)
+        ).date().isoformat()
+    except (ValueError, TypeError):
+        assigned_day = datetime.now(ZoneInfo(timezone_name)).date().isoformat()
+    counts = ledger.setdefault("assignments_by_date", {})
+    counts[assigned_day] = max(1, int(counts.get(assigned_day, 0)))
+    return True
+
+
 def sync_promotions(repo: Path, ledger: dict) -> bool:
     changed = False
     for task in ledger["tasks"].values():
@@ -404,13 +453,17 @@ def run(repo: Path, mode: str, timezone_name: str) -> dict:
     git(repo, "switch", "--force-create", "main", "origin/main")
     ledger = load_ledger(repo)
     changed = merge_discovered(ledger, discover_main_batches(repo))
+    inbox_recovered = recover_active_inbox(repo, ledger, timezone_name)
     inbox_rebuilt = ensure_active_inbox(repo, ledger)
     reconciled = reconcile_current(repo, ledger)
     promoted = sync_promotions(repo, ledger)
     today = datetime.now(ZoneInfo(timezone_name)).date().isoformat()
     assigned = assign_next(repo, ledger, today) if mode == "auto" else False
     ledger["updated_at_utc"] = utc_now()
-    if changed or inbox_rebuilt or reconciled or promoted or assigned:
+    if changed or inbox_recovered or inbox_rebuilt or reconciled or promoted or assigned:
+        ledger_path = repo / LEDGER_REL
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        ledger_path.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         commit_main(repo, "content-post: reconcile batch inbox")
     return {
         "queue_batches": len(discover_main_batches(repo)),
