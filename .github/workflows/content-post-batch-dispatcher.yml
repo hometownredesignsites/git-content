@@ -1,8 +1,8 @@
-name: Assign and reconcile content-post slots
+name: Dispatch and reconcile content-post batches
 
 on:
   schedule:
-    # Reconcile hourly and assign at most one customer batch per Eastern calendar day.
+    # Reconcile hourly and dispatch up to three complete batches per Eastern calendar day.
     - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: content-post-slot-orchestrator
+  group: content-post-batch-dispatcher
   cancel-in-progress: false
 
 jobs:
@@ -52,12 +52,12 @@ jobs:
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
-      - name: Reconcile returns and assign the next slot batch
+      - name: Reconcile batch inbox and dispatch next complete batch
         env:
-          SLOT_MODE: ${{ steps.mode.outputs.mode }}
+          BATCH_MODE: ${{ steps.mode.outputs.mode }}
           ASSIGNMENT_TIMEZONE: America/New_York
         run: >-
-          python chatgpt_automation/scripts/content_post_slot_orchestrator.py
+          python chatgpt_automation/scripts/content_post_batch_dispatcher.py
           --content-post-dir content-post
-          --mode "$SLOT_MODE"
+          --mode "$BATCH_MODE"
           --timezone "$ASSIGNMENT_TIMEZONE"

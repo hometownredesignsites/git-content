@@ -602,13 +602,13 @@ jobs:
           fi
           echo "Three complete candidates passed the automated gate. Human visual and image review remain pending."
 
-      - name: Verify the content-post slot token is configured
+      - name: Verify the content-post batch token is configured
         if: steps.require_three.outcome == 'success'
         env:
           CONTENT_POST_DISPATCH_TOKEN: ${{ secrets.CONTENT_POST_DISPATCH_TOKEN }}
         run: test -n "$CONTENT_POST_DISPATCH_TOKEN" || { echo "CONTENT_POST_DISPATCH_TOKEN is required to stage passing candidates."; exit 1; }
 
-      - name: Check out content-post slot branches
+      - name: Check out content-post main for batch staging
         if: steps.require_three.outcome == 'success'
         uses: actions/checkout@v4
         with:
@@ -618,12 +618,12 @@ jobs:
           path: content-post
           fetch-depth: 0
 
-      - name: Stage passing inline HTML in three content-post draft slots
+      - name: Stage all three passing HTML candidates on content-post main
         if: steps.require_three.outcome == 'success'
         run: |
           set -euo pipefail
           JOB_FILE="${PRIVATE_SOURCE_ROOT}/private_automation/queue/jobs/${JOB_ID}.json"
-          python chatgpt_automation/scripts/push_chatgpt_slot_drafts.py \
+          python chatgpt_automation/scripts/push_chatgpt_batch.py \
             --candidates-dir chatgpt-runs \
             --deliverables-dir "chatgpt-runs/run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-site-1/website-poc-output" \
             --job-file "$JOB_FILE" \

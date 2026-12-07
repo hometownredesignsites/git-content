@@ -136,7 +136,7 @@ Capture and inference occur in the Actions runner; screenshots are produced by h
 
 The dispatch input `revision_mode` defaults to `repair`. Choose `full_rebuild` to have Nemotron generate the complete HTML/CSS page using the preserved original, code review, screenshots, and deterministic baseline QA as evidence. The full rebuild must retain exact image `src`/`srcset` values, existing link destinations, form actions and controls, and the `styles.css` link; otherwise it falls back safely and remains subject to the same pending gates.
 
-The current ChatGPT generation workflow stages three passing inline HTML files and immutable queue copies on the `content-post` slot branches. The public `git-content` Action assigns one company batch to all three slot workers daily. Each worker reads `todo-today/index.html` and returns `todo-today/revised/index.html` with matching task metadata. The Action validates the return, stores it under `sites/<site-slug>/revised/`, and updates the private `content-post/main` ledger. The private promotion Action promotes the completed same-batch set to `main` and dispatches Cloudflare publishing only after all three candidates are ready.
+The current ChatGPT generation workflow stages three passing inline HTML files and one assignment together on `content-post/main`. The public `git-content` Action maintains the ledger and places one complete batch in `todo-current`. Each scheduled Phase 2 worker claims the inbox and returns all three revised files plus metadata on `main`. The dispatcher validates and archives the complete set under `sites/<site-slug>/revised/<batch-id>/`; the private promotion Action promotes and publishes only after all three candidates are ready for the same batch.
 
 ## API retries
 

@@ -9,7 +9,7 @@ The workflow produces candidates and applies deterministic HTML, accessibility, 
 ## Documentation
 
 - [`skills/website-poc-generator/`](skills/website-poc-generator/SKILL.md) — generate three standalone website POC candidates and run candidate validation/browser QA.
-- [Phase 2 website assessment skill](https://github.com/hometownredesignsites/content-post/blob/main/skills/phase2-website-assessment/SKILL.md) — slot-assigned assessment/redesign workflow, maintained with the private slot and publishing controller.
+- [Phase 2 website assessment skill](https://github.com/hometownredesignsites/content-post/blob/main/skills/phase2-website-assessment/SKILL.md) — batch-level assessment/redesign workflow for all three candidates in `todo-current`.
 
 - [`chatgpt_automation/README.md`](chatgpt_automation/README.md) — workflow, privacy boundaries, candidate generation, validation, and repository handoffs.
 - [`chatgpt_automation/html_assessment/README.md`](chatgpt_automation/html_assessment/README.md) — the separate assessment workflow and its current disabled status.
