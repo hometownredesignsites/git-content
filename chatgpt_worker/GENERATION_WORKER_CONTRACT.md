@@ -69,11 +69,21 @@ files together first to the private results path:
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
 This candidate checkpoint is mandatory and must be published immediately
-after the minimum pre-upload gate, before full browser QA. Do not finish a
-run with the candidates only in local storage or defer the upload until QA is
-complete. Make one GitHub blob call per HTML file, passing the complete
-runtime-generated base64 directly to the tool. Do not skip a required call
-because of an anticipated transfer limitation; act on actual tool responses.
+after the minimum pre-upload gate, before full browser QA. The gate must verify
+that the three exact saved HTML files have pairwise-distinct SHA-256 values;
+each file has its assigned Forty image-tile, Landed alternating-spotlight, or
+Story divided-editorial/gallery structural signature; each uses its own exact
+nine-token slot palette; each includes the required HTML5 UP / CC BY 3.0
+attribution and modification notice in both HTML and CSS comments; and each
+has no unsupported claims, invented contact details, external runtime
+dependencies, file-upload controls, or active form submission. A shared or
+wrong-template candidate fails the gate even if it renders. Correct and rerun
+the gate before upload. Do not publish a provisional checkpoint unless all
+three candidates pass. Do not finish a run with the candidates only in local
+storage or defer the upload until QA is complete. Make one GitHub blob call
+per HTML file, passing the complete runtime-generated base64 directly to the
+tool. Do not skip a required call because of an anticipated transfer
+limitation; act on actual tool responses.
 
 This provisional HTML checkpoint preserves useful work if later evidence
 processing is interrupted. Then publish the candidate-matched QA and text

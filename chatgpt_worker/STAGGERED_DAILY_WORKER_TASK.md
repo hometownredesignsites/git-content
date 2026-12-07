@@ -60,9 +60,17 @@ verification. Workers never poll the full queue or choose a customer.
    files first to the private results path:
    `results/<result_slug>/run-<job-id>-lock-<lock-id>/`.
    This upload is mandatory immediately after the minimum pre-upload gate,
-   before full browser QA. Create one GitHub blob per file with its complete
-   runtime-generated base64; do not defer or skip it based on an anticipated
-   transfer issue.
+   before full browser QA. Before that upload, require pairwise-distinct
+   SHA-256 values; the correct Forty image-tile, Landed alternating-spotlight,
+   and Story divided-editorial/gallery structural signatures; each slot's
+   exact nine-token palette; required HTML5 UP / CC BY 3.0 attribution and
+   modification comments in both HTML and CSS; and no unsupported claims,
+   invented contact details, external runtime dependencies, file-upload
+   controls, or active form submission. If any check fails, correct the saved
+   candidates and repeat the complete gate. Never publish identical or
+   wrong-template candidates as a provisional checkpoint. Create one GitHub
+   blob per file with its complete runtime-generated base64; do not defer or
+   skip it based on an anticipated transfer issue.
 6. Publish every required evidence file and the seven-day manifest to the
    existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
    Use the GitHub integration's base64 blob operation and the returned blob
