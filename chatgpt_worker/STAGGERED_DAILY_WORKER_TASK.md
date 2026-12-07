@@ -24,13 +24,15 @@ verification. Workers never poll the full queue or choose a customer.
    If it is missing or not `assigned`, report `no assignment` and stop.
    Before step 3, perform the skill's fresh current-invocation output-storage
    and Python preflight. A prior invocation's rate-limit or blocked report is
-   not this invocation's result; check once in the current session. For a
-   transient service error, use the one bounded minimal retry in the runtime
-   matrix. If the service explicitly reports an account usage cap or reset
-   window, do not retry during that window, acquire/replace a lock, or write
-   production state. Leave the assignment and any existing lock unchanged for
-   the next ordinary scheduled invocation. Do not ask another worker to repair
-   this attempt.
+   not this invocation's result. If a momentary rate limit prevents the cell
+   from running, continue read-only assignment checks and source research
+   during its retry interval, then run a fresh minimal output-canary cell, up
+   to three total attempts as described in the runtime matrix. Do not generate
+   candidates or acquire/replace a lock until the canary passes. If the service
+   explicitly reports an account usage cap or reset window, do not retry during
+   that window, acquire/replace a lock, or write production state. Leave the
+   assignment and any existing lock unchanged. Do not ask another worker to
+   repair this attempt.
 3. Read `current-todo/in-progress.json`. If an unexpired lock exists for the
    same job and its worker email matches this account (or, when email is
    unavailable, its display name matches), resume with that exact `lock_id`.
