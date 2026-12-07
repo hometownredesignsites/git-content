@@ -37,9 +37,11 @@ another worker or the dispatcher advances the branch first, reread the live
 assignment and lock, then continue only if the new lock matches this worker;
 otherwise stand down. Never reuse or manually delete an expired lock. Once the
 replacement is committed, the old lock ID immediately loses publication and
-completion authority. The dispatcher leaves an expired lock and assignment
-in place so a worker can reclaim directly. A worker must stop publishing as
-soon as its own lock is no longer current.
+completion authority. Do not wait for operator confirmation that the prior
+process stopped: successful lock replacement is the fencing event, and the
+prior invocation must stop publishing. The dispatcher leaves an expired lock
+and assignment in place so a worker can reclaim directly. A worker must stop
+publishing as soon as its own lock is no longer current.
 
 ## Worker steps
 
