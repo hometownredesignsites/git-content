@@ -226,3 +226,8 @@ continuations. Workers may replace an expired lock for the same current
 assignment with a fresh UUID through the atomic lock update; the verifier
 removes the current lock after verified completion. Workers never clear or
 extend a lock.
+
+
+### Upload-response decision rule
+
+For every required candidate or evidence file, a `create_blob` response with a blob SHA and no explicit error is a successful upload call. Use that SHA and continue the required publication sequence. Do this even if the tool transcript, echoed argument, or visible preview appears to abbreviate, omit, or truncate base64: the preview does not show what GitHub received. Do not stop, retry, read the blob back, or manually reconstruct a successful payload based only on that display. Retry once only after an explicit GitHub error or a response with no blob SHA. The public verifier checks the actual committed bytes; let it decide integrity. Worker runs must not pause, disable, or reschedule the recurring automation.
