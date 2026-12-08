@@ -80,9 +80,11 @@ verification. Workers never poll the full queue or choose a customer.
    `optional-screenshots/` without listing them in the manifest, and continue
    if any screenshot cannot be uploaded. Screenshots must not delay or block
    the required evidence commit or nonce. If a required upload call fails,
-   correct and retry it once; if a real error persists, preserve completed
-   writes and resume the missing publication stage under a valid lock. Do not
-   finish with required files only local, and do not create branches.
+   correct and retry it once; if a real error persists, mark only that stage
+   `BLOCKED`, preserve the exact response and completed writes, and continue
+   other safe work. Local-only candidate/evidence files may be delivered as
+   `PARTIAL`; they do not constitute a completed or verifier-ready run. Do not
+   create branches.
 7. After the candidate checkpoint and required evidence commit succeed,
    update only
    `git-content:worker-evidence-ready/signal.json` with a fresh random nonce.
@@ -90,6 +92,24 @@ verification. Workers never poll the full queue or choose a customer.
    completes the job, removes the matching lock and assignment, and triggers
    the next dispatch. The batch dispatcher stages the three verified candidates
    together on `content-post/main` and maintains the shared `todo-current` inbox.
+
+If any operational step remains blocked after its specified corrected retry,
+block only that step and continue every remaining safe, independent task. In
+particular, a failed candidate upload does not excuse skipping full QA or
+local evidence preparation: test the frozen local HTML, save the complete
+evidence package, and provide links to all saved files. If QA passes and the
+assignment/lock still authorizes writes, attempt the independent evidence
+commit even if candidate publication is pending; record both publication
+states separately and withhold the nonce until both refs succeed. If evidence
+upload fails, continue candidate publication and preserve evidence locally.
+If QA cannot pass, finish other candidate/QA units and deliver the HTML with
+accurate partial results; never label incomplete QA `PASS` or signal it as
+ready. If the lock changes or expires, stop production writes but finish local
+checks and package any already-created files when possible. Never stop at a
+generic `BLOCKED` message while safe work remains. Do not bypass the fresh
+output canary, current assignment/lock, or explicit account-quota restrictions.
+The final report must link every saved deliverable and include the exact
+operation and response for each incomplete stage.
 
 ## Resume and interruption
 

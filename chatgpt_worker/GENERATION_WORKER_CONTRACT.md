@@ -68,8 +68,11 @@ files together first to the private results path:
 
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
-This candidate checkpoint is mandatory and must be published immediately
-after the minimum pre-upload gate, before full browser QA. The gate must verify
+This candidate checkpoint is required for a completed production run and must
+be attempted immediately after the minimum pre-upload gate, before full
+browser QA. If publication still fails after the corrected retry, block only
+that ref stage, preserve its exact error, and continue full QA and local
+evidence preparation on the frozen HTML. The gate must verify
 that the three exact saved HTML files have pairwise-distinct SHA-256 values;
 each file has its assigned Forty image-tile, Landed alternating-spotlight, or
 Story divided-editorial/gallery structural signature; each uses its own exact
@@ -79,8 +82,9 @@ has no unsupported claims, invented contact details, external runtime
 dependencies, file-upload controls, or active form submission. A shared or
 wrong-template candidate fails the gate even if it renders. Correct and rerun
 the gate before upload. Do not publish a provisional checkpoint unless all
-three candidates pass. Do not finish a run with the candidates only in local
-storage or defer the upload until QA is complete. Make one GitHub blob call
+three candidates pass. Do not defer the first upload attempt until QA is
+complete. A local-only candidate set may be delivered as `PARTIAL`, but it is
+not a completed or verifier-ready production run. Make one GitHub blob call
 per HTML file, passing the complete runtime-generated base64 directly to the
 tool. Do not skip a required call because of an anticipated transfer
 limitation; act on actual tool responses.
@@ -92,21 +96,33 @@ exactly, and `manifest.json` to the existing private `temp` branch under:
 
 `evidence/<job-id>/lock-<lock-id>/`
 
-Publishing every required evidence file and its manifest is mandatory after
-full QA passes. Do not finish with required evidence only in local storage or
-with only the candidate checkpoint published. Make one GitHub blob call per
+Publishing every required evidence file and its manifest is required for a
+completed production run after full QA passes. Make one GitHub blob call per
 required evidence file, then create the evidence tree, commit, and update the
 existing `temp` ref as instructed. If an upload call fails or returns no blob
 SHA, correct the request and retry once. If a real GitHub error persists,
-preserve the successful files and error details, resume the missing stage
-under a valid lock, and do not send the nonce yet.
+mark only that publication stage `BLOCKED`, preserve its exact response, and
+continue all remaining safe independent work. Do not send the nonce yet.
 
-Do not stop based on an anticipated transfer problem: make the required calls
-and report their actual responses. If a required call errors or returns no
-blob SHA, correct the request and retry once. If an actual error persists,
-include the operation and exact error, preserve completed work, and resume the
-missing publication stage under a valid lock. Send the public nonce only after
-both private commits succeed. Do not change job completion or handoff state.
+**Failure recovery:** Do not stop based on an anticipated limitation. Make the
+required call; if it returns an error or no required response value, correct
+and retry once. If it still fails, mark only that stage `BLOCKED`, preserve
+the exact response, and continue all remaining safe independent work. A
+candidate-upload failure does not excuse skipping full QA or local evidence
+preparation. If QA passes and the assignment/lock still authorizes writes,
+attempt the independent `temp` evidence commit even if candidate publication
+is pending. If evidence upload fails, continue candidate publication. Record
+both ref states separately and withhold the nonce until full QA passes and
+both private ref updates succeed. If a QA unit remains blocked, finish all
+other candidates and independent QA units, deliver the HTML and accurate
+partial QA locally, and do not publish a passing manifest or nonce. If the
+lock changes or expires, stop production writes but finish local checks and
+package already-created files when possible. Hard safety gates still apply:
+do not generate/write before the output canary and valid lock, bypass an
+explicit account quota, or invent facts. The final report links every saved
+deliverable, marks local-only files `PARTIAL`, and gives the exact operation
+and response for each incomplete stage. Never claim an upload or verification
+that did not occur, and never change job completion or handoff state.
 
 The manifest includes the exact `job_id` and `lock_id`, required evidence file
 paths relative to the repository root, byte counts, SHA-256 digests, creation
