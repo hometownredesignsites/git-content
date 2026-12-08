@@ -1,6 +1,9 @@
 name: Dispatch and reconcile content-post batches
 
 on:
+  schedule:
+    # Reconcile hourly and dispatch up to three complete batches per Eastern calendar day.
+    - cron: "17 * * * *"
   workflow_run:
     workflows:
       - Verify and purge private worker evidence
