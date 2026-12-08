@@ -7,7 +7,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -19,7 +19,10 @@ sys.path.insert(0, str(ROOT))
 from chatgpt_worker.git_store import GitJobStore, GitStoreError  # noqa: E402
 from chatgpt_worker.queue import FINAL_FILES, QueueConflict  # noqa: E402
 from chatgpt_worker.scripts.purge_temp_evidence import PurgeError  # noqa: E402
-from chatgpt_worker.scripts.verify_temp_evidence import verify as verify_evidence  # noqa: E402
+from chatgpt_worker.scripts.verify_temp_evidence import (  # noqa: E402
+    evidence_byte_count,
+    verify as verify_evidence,
+)
 
 REQUIRED_CHECKS = {"exact_saved_bytes_and_static_requirements", "browser_viewport_and_interaction_matrix",
                    "rendered_template_credits_absent"}
@@ -150,7 +153,10 @@ def main() -> int:
                 "expires_at_utc": expires,
                 "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
                 "file_count": len(files),
-                "total_bytes": sum(item["bytes"] for item in files),
+                "total_bytes": sum(
+                    evidence_byte_count(item, PurePosixPath(str(item.get("path", ""))))
+                    for item in files
+                ),
             },
             "candidates": candidate_records,
         }

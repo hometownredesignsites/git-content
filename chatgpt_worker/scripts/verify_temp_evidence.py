@@ -15,6 +15,14 @@ from uuid import UUID
 from chatgpt_worker.scripts.purge_temp_evidence import PurgeError, parse_utc
 
 
+def evidence_byte_count(item: dict[str, object], rel: PurePosixPath) -> int:
+    """Read the supported evidence size key and reject invalid values."""
+    value = item.get("bytes", item.get("byte_count"))
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise PurgeError(f"Evidence manifest has an invalid byte count for {rel}.")
+    return value
+
+
 def verify(private_root: Path, evidence_root: Path, job_id: str, lock_id: str,
            now: datetime | None = None, expected_manifest_sha256: str | None = None) -> None:
     UUID(job_id)
@@ -68,8 +76,15 @@ def verify(private_root: Path, evidence_root: Path, job_id: str, lock_id: str,
         if target.is_symlink() or not target.is_file():
             raise PurgeError("Evidence file is missing or unsafe.")
         content = target.read_bytes()
-        if item.get("bytes") != len(content) or item.get("sha256") != hashlib.sha256(content).hexdigest():
-            raise PurgeError("Evidence bytes or digest do not match the manifest.")
+        expected_bytes = evidence_byte_count(item, rel)
+        if expected_bytes != len(content):
+            raise PurgeError(
+                f"Evidence byte count mismatch for {rel}: manifest {expected_bytes}, actual {len(content)}."
+            )
+        expected_sha256 = item.get("sha256")
+        actual_sha256 = hashlib.sha256(content).hexdigest()
+        if expected_sha256 != actual_sha256:
+            raise PurgeError(f"Evidence SHA-256 mismatch for {rel}.")
         if rel.name == "native-qa.json":
             qa = json.loads(content)
             found_qa = isinstance(qa, dict) and qa.get("job_id") == job_id and qa.get("lock_id") == lock_id and qa.get("native_qa_status") == "PASS"
