@@ -79,17 +79,7 @@ publishing as soon as its own lock is no longer current.
    Do not inspect Actions, complete the job, remove the lock, or perform slot
    handoff.
 
-Use exact bytes for all uploads. For Git Data API uploads, read the saved file
-as raw bytes, compute its SHA-256, byte count, and expected Git blob ID, then
-base64-encode those same bytes in the runtime and pass them directly to
-`create_blob` with `encoding: base64`. If the returned blob ID differs, do not
-add that blob to a tree or advance the ref. Record the path, expected and
-actual IDs, byte count, SHA-256, and tool response; reread the same saved file,
-recompute the payload, correct the request, and retry that file once. If it
-still mismatches, leave the incomplete candidate ref unchanged, continue
-independent QA, and report the precise failure. Check returned blob IDs,
-committed tree entries, byte sizes, and the non-forced ref update. Never put
-customer data in public commits or logs.
+For Git Data API uploads, follow [the evidence contract's exact file-to-blob procedure](evidence-contracts.md). Encode the exact saved file bytes directly as base64 and pass that value to `create_blob` with `encoding: base64`; never compare the returned blob SHA with a locally computed Git blob ID or read successful blobs back. If local strict decode-and-byte-equality validation fails, discard the intermediate payload and regenerate once from the saved raw file. If the GitHub call returns an error or no blob SHA, correct and retry that call once. A successful blob SHA is used in the tree; the public verifier checks committed bytes against QA/manifest SHA-256. Never put customer data in public commits or logs.
 
 ## Dispatcher and verifier
 

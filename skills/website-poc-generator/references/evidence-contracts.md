@@ -64,16 +64,23 @@ request and retry once. On a persistent actual GitHub error, preserve
 successful writes and exact error details, resume the missing stage under a
 valid lock, and withhold the nonce until both private ref updates succeed.
 
-For every file, compute its byte count and SHA-256 locally for QA or the
-manifest, base64-encode its bytes, and call `create_blob` with
-`encoding: base64`. On a successful response, use the returned blob SHA in the
-tree; do not compute a second Git blob SHA, compare it with the API result, or
-read the file back. A successful GitHub write response is enough for the
-worker to proceed. The public verifier is the single authority for checking
-the uploaded bytes against the candidate QA and evidence manifest. If a write
-call returns an error or no blob SHA, correct the request and retry once; do
-not retry a successful call because its SHA differs from a locally computed
-Git blob ID. Do not print base64 in chat. Do not stop before attempting
+### Exact file-to-blob transfer
+
+Use the final saved file as the only payload source. Finish writing it first, then read it as raw bytes. Compute the QA/manifest byte count and SHA-256 from those bytes. Generate the upload value from that same byte buffer with base64; do not read as text, reserialize JSON, normalize line endings, or reconstruct from a report, transcript, or tool preview. Use this local preparation pattern, then pass that exact `payload` as the GitHub tool argument without printing it:
+
+```python
+import base64
+
+raw = path.read_bytes()
+payload = base64.b64encode(raw).decode("ascii")
+assert base64.b64decode(payload, validate=True) == raw
+```
+
+Before calling GitHub, validate the local encoding step: strict-base64-decode the generated string and confirm the decoded bytes exactly equal the original byte buffer. If this check fails, discard the encoded payload and regenerate it once from the saved raw file. If a reconstructed/intermediate copy has a different SHA-256, do not upload that copy; regenerate from the authoritative saved file and verify the local round-trip. If the saved evidence file itself changed, recompute its metadata and rebuild the manifest from the final saved files. If a candidate changed after QA, rerun the affected QA before publication.
+
+Pass the exact runtime-generated base64 string as `content` to `create_blob` with `encoding: base64`; do not split, trim, append a newline, or manually edit it. Keep base64 out of user-facing chat. A successful response with a blob SHA is enough: use the returned SHA in the tree, and do not compute/compare a Git blob ID or read the remote blob back. A truncated-looking tool preview does not prove corruption. Only an explicit GitHub error, a response without a blob SHA, or a failed local byte round-trip calls for a corrected retry. The public verifier is the remote integrity gate for committed bytes.
+
+Do not stop before attempting
 required HTML or evidence uploads based on an anticipated transfer problem;
 report a concrete GitHub response only after making the call. Screenshot
 retention is best-effort:

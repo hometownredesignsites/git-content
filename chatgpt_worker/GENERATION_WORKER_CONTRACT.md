@@ -137,8 +137,10 @@ the tree. Do not compute or compare a second Git blob SHA and do not read the
 remote file back. The public verifier is the single authority for checking
 uploaded bytes against the QA report and manifest. Retry once only when a
 write call returns an error or no blob SHA; do not retry a successful call
-because its returned SHA differs from a local Git blob calculation. Do not
-print base64 in chat. Screenshot retention is best-effort and never gates
+because its returned SHA differs from a local Git blob calculation. For
+payload creation and recovery when an intermediate copy mismatches the saved
+file, follow the [exact file-to-blob procedure](../skills/website-poc-generator/references/evidence-contracts.md).
+Do not print base64 in chat. Screenshot retention is best-effort and never gates
 publication: attempt at most one upload per screenshot, passing
 runtime-generated base64 directly as the tool argument without manual
 transcription. Put successful optional copies under
