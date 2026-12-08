@@ -70,24 +70,31 @@ verification. Workers never poll the full queue or choose a customer.
    candidates and repeat the complete gate. Never publish identical or
    wrong-template candidates as a provisional checkpoint. Create one GitHub
    blob per file with its complete runtime-generated base64; do not defer or
-   skip it based on an anticipated transfer issue. A returned blob SHA with no
-   explicit error means that candidate upload succeeded: record the path and
-   SHA immediately and use it in the tree. Do not discard a successful SHA
-   because a tool preview looks truncated or the argument is not echoed.
+   skip it based on an anticipated transfer issue. Compute each expected Git
+   blob SHA from the exact saved raw bytes before calling GitHub. Add the
+   returned blob SHA to the tree only when it matches; record expected and
+   returned values immediately. A mismatch means the uploaded bytes differ:
+    regenerate base64 from the saved raw file and retry once. If the call
+    errors, returns no SHA, or still mismatches, preserve the exact responses,
+    mark only that file blocked, continue all other safe work, and do not
+    publish an incomplete candidate tree. A preview that looks truncated is
+    not itself a mismatch.
 6. Publish every required evidence file and the seven-day manifest to the
    existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
    Use the GitHub integration's base64 blob operation and the returned blob
-   IDs; do not independently recalculate Git blob IDs or read successful
-   writes back. A returned blob SHA with no explicit error is success for that
-   file: immediately record the path and SHA in the run checkpoint, then
-   upload the next required file. Never discard a successful SHA because a
-   tool preview looks truncated or the submitted argument is not echoed. Make
-   every required upload call even if a different file's corrected retry
-   fails. Retry once only after an explicit error or missing SHA; if it still
-   fails, preserve the exact response and successful SHAs, mark only that file
-   blocked, and continue all remaining safe work. Create the required evidence
-   tree and commit only when every required file has a successful SHA. Do not
-   send the nonce unless both complete private ref updates succeed. Screenshot
+   IDs; compare each returned blob SHA with the locally computed expected Git
+   blob SHA; do not read blobs back. Record both values and the result in the
+   run checkpoint. A mismatch means the bytes differ: rebuild base64 from the
+   saved raw file and retry once. If mismatch persists, mark only that file
+   blocked, preserve both responses, and continue every other safe operation.
+   A truncated preview alone does not establish a mismatch. Make every
+   required upload call even if a different file's corrected retry fails. An
+   explicit error or missing SHA also gets one corrected retry. Create the
+   required evidence tree and commit only when every required file's returned
+   SHA matches its expected SHA. Do not
+   change manifest values to make an unexpected blob pass; the manifest must
+   describe the authoritative saved files. Do not send the nonce unless both
+   complete private ref updates succeed. Screenshot
    uploads are optional best-effort: make at most one
    direct upload attempt per screenshot, store successful copies under
    `optional-screenshots/` without listing them in the manifest, and continue
