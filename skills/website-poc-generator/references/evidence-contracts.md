@@ -18,7 +18,11 @@ Save these standalone documents at the output root:
 
 The checkpoint records the current `job_id`, `lock_id`, local output path,
 last completed phase, each candidate's path/byte count/SHA-256, publication
-status, and QA status at candidate-and-viewport granularity. For every check
+status, and QA status at candidate-and-viewport granularity. Keep a publication
+ledger with one entry per required file: repository path, local byte count and
+SHA-256, upload status, and the exact returned GitHub blob SHA when successful.
+Write each successful blob SHA into the checkpoint immediately, before making
+the next upload call. For every check
 unit, record its check IDs, candidate digest, viewport (when applicable),
 status (`PASS`, `FAIL`, `BLOCKED`, or `INTERRUPTED`), result/evidence paths,
 and completion time. For a harness or upload error, also record the error type,
@@ -78,7 +82,9 @@ assert base64.b64decode(payload, validate=True) == raw
 
 Before calling GitHub, validate the local encoding step: strict-base64-decode the generated string and confirm the decoded bytes exactly equal the original byte buffer. If this check fails, discard the encoded payload and regenerate it once from the saved raw file. If a reconstructed/intermediate copy has a different SHA-256, do not upload that copy; regenerate from the authoritative saved file and verify the local round-trip. If the saved evidence file itself changed, recompute its metadata and rebuild the manifest from the final saved files. If a candidate changed after QA, rerun the affected QA before publication.
 
-Pass the exact runtime-generated base64 string as `content` to `create_blob` with `encoding: base64`; do not split, trim, append a newline, or manually edit it. Keep base64 out of user-facing chat. A successful response with a blob SHA is enough: use the returned SHA in the tree, and do not compute/compare a Git blob ID or read the remote blob back. A truncated-looking tool preview does not prove corruption. Only an explicit GitHub error, a response without a blob SHA, or a failed local byte round-trip calls for a corrected retry. The public verifier is the remote integrity gate for committed bytes.
+Pass the exact runtime-generated base64 string as `content` to `create_blob` with `encoding: base64`; do not split, trim, append a newline, or manually edit it. Keep base64 out of user-facing chat. **Response rule:** a response containing a blob SHA and no explicit error completes that file's upload. Record its path-to-SHA mapping immediately and continue with the next required file. Do not discard that SHA, retry the successful call, or stop the batch because the tool preview or echoed argument appears truncated, you cannot independently inspect the argument, or a separate reconstruction differs. A failed strict-base64 round-trip is actionable only before calling GitHub; it cannot retroactively invalidate a successful GitHub response. Only an explicit GitHub error or a response without a blob SHA permits one corrected retry. Attempt every required file even if a different file's retry fails. Preserve each successful SHA. Create the required tree, commit, and ref update only after every required file has a successful SHA; never commit a knowingly incomplete manifest set. The public verifier is the remote integrity gate for committed bytes.
+
+Use a finite upload loop: (1) prepare and locally round-trip one file's payload; (2) call `create_blob`; (3) on SHA, checkpoint success and move to the next file; (4) on explicit error or missing SHA, make one corrected retry; (5) if retry fails, checkpoint that file as blocked and keep processing the remaining required files. After the loop, commit only a complete required set. If any required file remains blocked, preserve all successful blobs and local deliverables, finish every other safe stage, and withhold the nonce. Do not turn one file's failure or uncertainty into a run-wide stop.
 
 Do not stop before attempting
 required HTML or evidence uploads based on an anticipated transfer problem;

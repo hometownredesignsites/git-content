@@ -70,12 +70,25 @@ verification. Workers never poll the full queue or choose a customer.
    candidates and repeat the complete gate. Never publish identical or
    wrong-template candidates as a provisional checkpoint. Create one GitHub
    blob per file with its complete runtime-generated base64; do not defer or
-   skip it based on an anticipated transfer issue.
+   skip it based on an anticipated transfer issue. A returned blob SHA with no
+   explicit error means that candidate upload succeeded: record the path and
+   SHA immediately and use it in the tree. Do not discard a successful SHA
+   because a tool preview looks truncated or the argument is not echoed.
 6. Publish every required evidence file and the seven-day manifest to the
    existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
    Use the GitHub integration's base64 blob operation and the returned blob
    IDs; do not independently recalculate Git blob IDs or read successful
-   writes back. Screenshot uploads are optional best-effort: make at most one
+   writes back. A returned blob SHA with no explicit error is success for that
+   file: immediately record the path and SHA in the run checkpoint, then
+   upload the next required file. Never discard a successful SHA because a
+   tool preview looks truncated or the submitted argument is not echoed. Make
+   every required upload call even if a different file's corrected retry
+   fails. Retry once only after an explicit error or missing SHA; if it still
+   fails, preserve the exact response and successful SHAs, mark only that file
+   blocked, and continue all remaining safe work. Create the required evidence
+   tree and commit only when every required file has a successful SHA. Do not
+   send the nonce unless both complete private ref updates succeed. Screenshot
+   uploads are optional best-effort: make at most one
    direct upload attempt per screenshot, store successful copies under
    `optional-screenshots/` without listing them in the manifest, and continue
    if any screenshot cannot be uploaded. Screenshots must not delay or block

@@ -132,12 +132,20 @@ branch; never create per-run branches.
 
 For every file, compute the byte count and SHA-256 needed by QA or the
 manifest, base64-encode its bytes, and call GitHub `create_blob` with
-`encoding: base64`. On a successful response, use the returned blob SHA in
-the tree. Do not compute or compare a second Git blob SHA and do not read the
-remote file back. The public verifier is the single authority for checking
-uploaded bytes against the QA report and manifest. Retry once only when a
-write call returns an error or no blob SHA; do not retry a successful call
-because its returned SHA differs from a local Git blob calculation. For
+`encoding: base64`. A response with a blob SHA and no explicit error means that
+file upload succeeded: immediately record its path-to-SHA mapping in the run
+checkpoint and use that returned SHA in the tree. Do not discard or retry a
+successful result because the tool preview looks truncated, the submitted
+argument is not echoed, or a separately reconstructed payload differs. Do not
+compute or compare a second Git blob SHA and do not read the remote file back.
+Continue calling `create_blob` for every remaining required file, even if a
+different file's corrected retry fails. Retry once only when a write call
+returns an explicit error or no blob SHA. If the retry fails, preserve that
+exact response and all successful SHAs, mark only the failed file blocked, and
+continue other safe work. Create and publish the complete required tree only
+when every required file has a successful blob SHA; withhold the nonce unless
+both complete private ref updates succeed. The public verifier is the single
+authority for checking uploaded bytes against the QA report and manifest. For
 payload creation and recovery when an intermediate copy mismatches the saved
 file, follow the [exact file-to-blob procedure](../skills/website-poc-generator/references/evidence-contracts.md).
 Do not print base64 in chat. Screenshot retention is best-effort and never gates
