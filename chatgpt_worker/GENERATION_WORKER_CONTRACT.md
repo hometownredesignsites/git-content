@@ -68,6 +68,17 @@ files together first to the private results path:
 
 `results/<result_slug>/run-<job-id>-lock-<lock-id>/`
 
+Native QA is a repair loop, not a reason to abandon a candidate. If an
+executed check identifies a safe, deterministic HTML/CSS defect, make the
+narrow repair even when a prior checkpoint or prompt says to preserve the
+candidate. Preserve its content and design outside the required fix, record
+before/after digests, update the provisional publication under the current
+lock, and rerun the required checks against the repaired bytes. For example,
+replace literal backslash-plus-`n` separators inside a malformed CSS `:root`
+declaration block with actual newlines when computed-style evidence shows the
+palette custom properties do not resolve. Do not publish passing evidence or
+send a nonce until the corrected exact bytes pass native QA.
+
 This candidate checkpoint is required for a completed production run and must
 be attempted immediately after the minimum pre-upload gate, before full
 browser QA. If publication still fails after the corrected retry, block only

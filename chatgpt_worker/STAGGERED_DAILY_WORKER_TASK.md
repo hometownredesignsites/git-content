@@ -56,7 +56,7 @@ verification. Workers never poll the full queue or choose a customer.
 4. Process only the assigned job. Do not claim another job or edit queue/job
    completion state.
 5. Follow the skill to create Forty, Landed, and Story, run static and
-   available Chromium QA, and preserve exact HTML bytes. Upload all three HTML
+   available Chromium QA, and record exact HTML bytes/digests. Upload all three HTML
    files first to the private results path:
    `results/<result_slug>/run-<job-id>-lock-<lock-id>/`.
    This upload is mandatory immediately after the minimum pre-upload gate,
@@ -74,11 +74,21 @@ verification. Workers never poll the full queue or choose a customer.
    blob SHA from the exact saved raw bytes before calling GitHub. Add the
    returned blob SHA to the tree only when it matches; record expected and
    returned values immediately. A mismatch means the uploaded bytes differ:
-    regenerate base64 from the saved raw file and retry once. If the call
-    errors, returns no SHA, or still mismatches, preserve the exact responses,
-    mark only that file blocked, continue all other safe work, and do not
-    publish an incomplete candidate tree. A preview that looks truncated is
-    not itself a mismatch.
+   regenerate base64 from the saved raw file and retry once. If the call
+   errors, returns no SHA, or still mismatches, preserve the exact responses,
+   mark only that file blocked, continue all other safe work, and do not
+   publish an incomplete candidate tree. A preview that looks truncated is
+   not itself a mismatch. The provisional upload preserves the generated
+   bytes at that point; it does not freeze a candidate with a QA-proven defect.
+   Native QA is a repair loop, not a reason to abandon a candidate. If an
+   executed check identifies a safe deterministic HTML/CSS defect, make the
+   narrow repair without requesting permission, preserve the content/design
+   outside that fix, record before/after digests, replace the affected file in
+   the current lock's results path, and rerun all required checks for its final
+   bytes. For malformed `:root` declarations where literal backslash-plus-`n`
+   separators prevent the palette from resolving, replace only those
+   separators with actual newlines and verify all nine palette properties in
+   computed style. Update evidence and manifest to the final candidate bytes.
 6. Publish every required evidence file and the seven-day manifest to the
    existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
    Use the GitHub integration's base64 blob operation and the returned blob
