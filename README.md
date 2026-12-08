@@ -6,7 +6,7 @@ Git Content holds shared prompts and tooling for rebuilding business websites wi
 
 - [`main`](https://github.com/hometownredesignsites/git-content/tree/main) is the clean shared setup and default branch. It contains the reusable Duck.ai runner, prompts, browser checks, and documentation. It intentionally has no GitHub Actions workflow, target list, queue markers, or saved runs.
 - [`duckai`](https://github.com/hometownredesignsites/git-content/tree/duckai) adds the Duck.ai GitHub Actions worker. It accepts opaque start markers from the private repo's local coordinator, processes one private target per run, and writes generated candidates and evidence to the private repo's `duckai` results branch. It does not commit target rows or generated site files here.
-- [`chatgpt`](https://github.com/hometownredesignsites/git-content/tree/chatgpt) is an experimental provider branch; its end-to-end pipeline has not been validated. Its intended private destination is the paired `chatgpt` branch in `git-content-private`.
+- [`chatgpt`](https://github.com/hometownredesignsites/git-content/tree/chatgpt) contains the legacy ChatGPT Action workflow and writes its provider results to the paired private `chatgpt` branch. The current external-worker intake and queue reconciler run from [`chatgpt-worker`](https://github.com/hometownredesignsites/git-content/tree/chatgpt-worker); that path reads eligible High/Medium sites from lead operations and queues work on the private `chatgpt-worker` branch without dispatching the legacy generator.
 
 ## Private Duck.ai workflow
 
