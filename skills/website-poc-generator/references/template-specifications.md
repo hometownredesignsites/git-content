@@ -43,15 +43,15 @@ Apply the palette assigned to the candidate slot, not a palette chosen ad hoc fo
 
 | Token | Forty · slot 1 | Landed · slot 2 | Story · slot 3 |
 |---|---|---|---|
-| `--ink` | `#292521` | `#202b29` | `#202b38` |
-| `--ink-soft` | `#665e55` | `#52615c` | `#526272` |
-| `--paper` | `#f6f1e9` | `#f4f6f1` | `#f2f5f8` |
+| `--ink` | `#292521` | `#202b29` | `#242628` |
+| `--ink-soft` | `#665e55` | `#52615c` | `#5d6062` |
+| `--paper` | `#f6f1e9` | `#f4f6f1` | `#f3f4f3` |
 | `--surface` | `#fffdfa` | `#ffffff` | `#ffffff` |
-| `--accent` | `#a34e34` | `#285144` | `#285678` |
-| `--accent-dark` | `#713923` | `#1a352d` | `#183a55` |
-| `--accent-soft` | `#e6c1ad` | `#adc0a7` | `#b8cad8` |
-| `--accent-warm` | `#96502f` | `#795f25` | `#91442e` |
-| `--line` | `#ddd1c4` | `#d3ddd4` | `#d0dae3` |
+| `--accent` | `#a34e34` | `#285144` | `#45484b` |
+| `--accent-dark` | `#713923` | `#1a352d` | `#252729` |
+| `--accent-soft` | `#e6c1ad` | `#adc0a7` | `#d6d8d8` |
+| `--accent-warm` | `#96502f` | `#795f25` | `#86543f` |
+| `--line` | `#ddd1c4` | `#d3ddd4` | `#d3d5d5` |
 
 Normalize recognized template color-variable aliases to these tokens rather than allowing the original template's color names to bypass the assigned palette. The workflow's `palette.py` aliases include text/foreground → `ink`; muted/text-muted → `ink-soft`; background/bg → `paper`; cream → `surface`; olive/forest/brand/primary → `accent`; olive-dark/forest-dark/brand-dark/primary-dark → `accent-dark`; sage/sand/tint → `accent-soft`; copper/rust/brass → `accent-warm`; and border → `line` (including the corresponding `color-*` aliases defined in that script).
 
