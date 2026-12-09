@@ -97,8 +97,14 @@ three candidates pass. Do not defer the first upload attempt until QA is
 complete. A local-only candidate set may be delivered as `PARTIAL`, but it is
 not a completed or verifier-ready production run. Make one GitHub blob call
 per HTML file, passing the complete runtime-generated base64 directly to the
-tool. Do not skip a required call because of an anticipated transfer
-limitation; act on actual tool responses.
+tool. The action's inline `content` string is the runtime-to-GitHub transfer
+channel; it does not need a local-path or file-reference argument. Pass the
+exact encoded string as `content` with `encoding: base64`, keeping it out of
+normal user-facing messages. Do not skip a required call because of a missing
+path argument or anticipated transfer limitation; act on actual tool
+responses. If the action schema lacks `content` or an actual call returns a
+payload-size/transfer error, record the exact evidence and use a supported
+transfer bridge or authenticated Git Data API client over raw bytes.
 
 This provisional HTML checkpoint preserves useful work if later evidence
 processing is interrupted. Then publish the candidate-matched QA and text

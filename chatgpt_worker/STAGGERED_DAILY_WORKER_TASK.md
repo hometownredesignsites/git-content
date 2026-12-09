@@ -69,8 +69,15 @@ verification. Workers never poll the full queue or choose a customer.
    controls, or active form submission. If any check fails, correct the saved
    candidates and repeat the complete gate. Never publish identical or
    wrong-template candidates as a provisional checkpoint. Create one GitHub
-   blob per file with its complete runtime-generated base64; do not defer or
-   skip it based on an anticipated transfer issue. Compute each expected Git
+   blob per file with its complete runtime-generated base64; the action's
+   inline `content` string is the runtime-to-GitHub transfer channel, so no
+   local-path or file-reference argument is needed. Pass the exact string as
+   the `content` tool argument with `encoding: base64`, keeping it out of
+   normal user-facing messages. Do not defer or skip a call based on an
+   anticipated transfer issue or missing path argument. If the action schema
+   lacks `content` or an actual call reports a payload-size/transfer error,
+   record the exact evidence and use a supported transfer bridge or
+   authenticated Git Data API client over raw bytes. Compute each expected Git
    blob SHA from the exact saved raw bytes before calling GitHub. Add the
    returned blob SHA to the tree only when it matches; record expected and
    returned values immediately. A mismatch means the uploaded bytes differ:
