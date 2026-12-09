@@ -56,7 +56,9 @@ verification. Workers never poll the full queue or choose a customer.
 4. Process only the assigned job. Do not claim another job or edit queue/job
    completion state.
 5. Follow the skill to create Forty, Landed, and Story, run static and
-   available Chromium QA, and record exact HTML bytes/digests. Upload all three HTML
+   available Chromium QA using only the worker-installed native Chromium
+   executable via its explicit path (never Playwright's managed browser), and
+   record exact HTML bytes/digests. Upload all three HTML
    files first to the private results path:
    `results/<result_slug>/run-<job-id>-lock-<lock-id>/`.
    This upload is mandatory immediately after the minimum pre-upload gate,
