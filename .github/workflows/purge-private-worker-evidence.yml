@@ -26,14 +26,14 @@ jobs:
       has_work: ${{ steps.discover.outputs.has_work }}
     steps:
       - name: Check out the public verifier
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt-worker
           path: worker-code
           persist-credentials: false
 
       - name: Check out the private generation job branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker
@@ -42,7 +42,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check out the private temp evidence branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: temp
@@ -74,14 +74,14 @@ jobs:
     name: verify-${{ matrix.job_id }}
     steps:
       - name: Check out the public verifier
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt-worker
           path: worker-code
           persist-credentials: false
 
       - name: Check out the private generation job branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker
@@ -90,7 +90,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check out the discovered private temp evidence snapshot
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: ${{ matrix.evidence_commit }}
@@ -128,14 +128,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the public retention utility
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt-worker
           path: worker-code
           persist-credentials: false
 
       - name: Check out the private queue branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker
