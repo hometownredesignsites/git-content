@@ -100,9 +100,16 @@ verification. Workers never poll the full queue or choose a customer.
    computed style. Update evidence and manifest to the final candidate bytes.
 6. Publish every required evidence file and the seven-day manifest to the
    existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
-   Use the GitHub integration's base64 blob operation and the returned blob
-   IDs; compare each returned blob SHA with the locally computed expected Git
-   blob SHA; do not read blobs back. Record both values and the result in the
+   Upload each saved evidence file directly, including `manifest.json` as a
+   separate required file. Do not make a ZIP, transfer bundle, or separate
+   file-preparation tool a prerequisite; if one is unavailable, use the
+   per-file raw-byte upload procedure in the skill. A generic analysis-service
+   error is not an upload result: perform the bounded same-invocation recovery
+   and do not stop with “try again later” or wait for a new user request.
+   Respect explicit quota/reset limits and never switch workers or executors to
+   bypass them. Use the GitHub integration's base64 blob operation and the
+   returned blob IDs; compare each returned blob SHA with the locally computed
+   Git blob SHA; do not read blobs back. Record both values and the result in the
    run checkpoint. A mismatch means the bytes differ: rebuild base64 from the
    saved raw file and retry once. If mismatch persists, mark only that file
    blocked, preserve both responses, and continue every other safe operation.

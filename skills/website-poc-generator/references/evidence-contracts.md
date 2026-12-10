@@ -68,6 +68,21 @@ request and retry once. On a persistent actual GitHub error, preserve
 successful writes and exact error details, resume the missing stage under a
 valid lock, and withhold the nonce until both private ref updates succeed.
 
+### No bundle or packaging prerequisite
+
+Upload the required files individually from the evidence directory. A ZIP,
+transfer bundle, attachment-preparation tool, or other aggregation step is an
+optional convenience and must never gate publication. After the evidence
+files are final, save `manifest.json` in the evidence directory and upload it
+as its own required file; it is intentionally excluded from its own manifest
+entries. Iterate over each manifest-listed file and then the manifest,
+preparing the base64 payload directly from that file's raw bytes using the
+file-to-blob procedure below. Do not wait for or invoke a separate tool to
+package the manifest or assemble a bundle. If an optional bundle cannot be
+created, continue direct per-file uploads. Only an unavailable required source
+file, an actual failed upload after its corrected retry, a changed lock, or
+another explicit contract condition can block that file or publication stage.
+
 ### Exact file-to-blob transfer
 
 Use the final saved file as the only payload source. Finish writing it first, then read it as raw bytes. Compute the QA/manifest byte count and SHA-256 from those bytes. Generate the upload value from that same byte buffer with base64; do not read as text, reserialize JSON, normalize line endings, or reconstruct from a report, transcript, or tool preview. Use this local preparation pattern, then pass that exact `payload` as the GitHub tool argument without printing it:
