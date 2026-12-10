@@ -26,18 +26,18 @@ jobs:
       job_ids: ${{ steps.queue.outputs.job_ids }}
     steps:
       - name: Check out ChatGPT code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt
       - name: Read the High candidates CSV
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/website-lead-hunting-operations
           ref: git-chatgpt
           path: lead-operations
           token: ${{ secrets.LEAD_OPERATIONS_TOKEN }}
       - name: Read the private ChatGPT queue
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt

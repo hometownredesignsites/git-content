@@ -20,14 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the public verifier
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt-worker
           path: worker-code
           persist-credentials: false
 
       - name: Check out the private generation job
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the private temp evidence branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: temp
@@ -63,14 +63,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the public retention utility
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt-worker
           path: worker-code
           persist-credentials: false
 
       - name: Check out the private queue branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker

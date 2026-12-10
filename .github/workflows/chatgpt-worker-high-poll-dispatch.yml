@@ -27,7 +27,7 @@ jobs:
           exit 1
 
       - name: Check out the worker poller code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content
           ref: chatgpt-worker
@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
 
       - name: Read the High candidates CSV
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/website-lead-hunting-operations
           ref: git-chatgpt
@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the private worker queue
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker

@@ -474,7 +474,7 @@ jobs:
 
       - name: Upload evidence as a separate workflow artifact
         if: always() && steps.private_target.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: chatgpt-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -610,7 +610,7 @@ jobs:
 
       - name: Check out content-post main for batch staging
         if: steps.require_three.outcome == 'success'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/content-post
           ref: main

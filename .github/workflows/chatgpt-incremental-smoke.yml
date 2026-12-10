@@ -22,7 +22,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install pinned Playwright dependencies
         run: |
@@ -76,7 +76,7 @@ jobs:
 
       - name: Upload stage-by-stage evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: chatgpt-incremental-smoke-${{ github.run_id }}
           path: tmp/incremental-smoke/
