@@ -62,6 +62,37 @@ Distinguish **continue-work limitations** from **hard stops**. An optional sourc
 
 ### A failed step does not end the run
 
+### Post-lock progress gate
+
+In queue mode, once the fresh output preflight passes and this invocation owns
+or validly resumes the lock for the live assignment, the worker must enter a
+production run and make forward progress. Loss of a previous runtime's local
+directory, missing candidate files, or absence of a saved checkpoint is a
+recovery branch, not a stop condition. Set `recovery_mode` to `RESUME` only
+when exact prior artifacts are accessible and rehashed; otherwise set it to
+`FRESH`, create a new run ID and output directory, and generate candidates
+from the current verified business facts under the same job and lock. Do not
+reuse old paths, hashes, or QA results.
+
+Before returning a terminal `PARTIAL` or `BLOCKED` report, the worker must
+either have attempted candidate generation or record one of these concrete
+stop codes with the observed evidence and last successful phase:
+`ASSIGNMENT_CHANGED`, `LOCK_LOST_OR_EXPIRED`, `OUTPUT_STORAGE_FAILED`,
+`EXPLICIT_SERVICE_QUOTA`, `INSUFFICIENT_VERIFIED_FACTS`, or
+`PERSISTENT_RUNTIME_FAILURE`. A quota code requires an actual service quota or
+reset message. A persistent runtime failure requires the bounded recovery in
+the runtime matrix to have been used. `NO_PRIOR_ARTIFACTS` is not a stop code;
+it requires `recovery_mode: FRESH`.
+
+Record `recovery_mode`, `candidate_generation_status`,
+`first_candidate_saved`, and `stop_code` in the run checkpoint. If preflight
+passed, the lock is still current, and `candidate_generation_status` is
+`NOT_RUN`, the finalization gate fails: continue the fresh run instead of
+returning a terminal status. Once generation has been attempted, finish all
+independent candidate, QA, evidence, and publication work allowed by the
+current capabilities and lock. Never bypass truthfulness, QA, lock, quota, or
+publication requirements to satisfy this progress gate.
+
 Treat the workflow as independently checkpointed phases, not one all-or-nothing attempt. For each operational failure, follow that step's bounded retry rule. If the corrected retry also fails, mark only that step `BLOCKED`, preserve the exact tool response and artifacts already completed, and continue every remaining safe, independent task. A blocked status must be backed by an observed failure: record the operation and tool, whether a call was made, the exact response or exception, attempt count, expected/returned identifiers when applicable, last successful checkpoint, and next safe action. If the call could not be formed or invoked, mark it `NOT ATTEMPTED` and state the concrete interface or capability gap; do not describe that as a GitHub rejection. Generic statements such as “transfer failed,” “tool unavailable,” or “could not publish” are not sufficient. Do not return a generic “blocked” report while QA, evidence preparation, candidate delivery, or other authorized work remains possible.
 
 - If the provisional candidate upload still fails after its corrected retry, continue full static and available Chromium QA against the frozen local HTML bytes. Finish the per-candidate results, build and save the complete evidence package locally, and provide links to every saved HTML/evidence file. Do not claim the candidate ref was published.
