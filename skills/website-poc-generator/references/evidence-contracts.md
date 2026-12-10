@@ -17,8 +17,11 @@ Save these standalone documents at the output root:
 - `evidence/run-state.json` as a resumable local checkpoint.
 
 The checkpoint records the current `job_id`, `lock_id`, local output path,
-last completed phase, each candidate's path/byte count/SHA-256, publication
-status, and QA status at candidate-and-viewport granularity. Keep a publication
+last completed phase, `publication_capability` and the inspected tool/schema
+or authorized bridge, `recovery_mode`, `candidate_generation_status`,
+`first_candidate_saved`, and any `stop_code`. It also records each candidate's
+path/byte count/SHA-256, publication status, and QA status at candidate-and-
+viewport granularity. Keep a publication
 ledger with one entry per required file: repository path, local byte count and
 SHA-256, expected Git blob SHA, returned GitHub blob SHA, and upload status.
 Write each returned SHA and comparison result into the checkpoint immediately,
@@ -27,7 +30,9 @@ unit, record its check IDs, candidate digest, viewport (when applicable),
 status (`PASS`, `FAIL`, `BLOCKED`, or `INTERRUPTED`), result/evidence paths,
 and completion time. For a harness or upload error, also record the error type,
 message, relevant traceback or tool response, expected/actual blob IDs where
-applicable, and the next recovery action. Keep completed results when a later
+applicable, and the next recovery action. If no upload call was issued, mark
+that file `NOT ATTEMPTED` and record the exact missing tool capability; never
+label it as a GitHub rejection. Keep completed results when a later
 unit fails; a checkpoint records progress and never upgrades incomplete work
 to PASS. A continuation can reuse it only if those job and lock IDs still
 match the live private inbox and `current-todo/in-progress.json`. A new chat
@@ -114,7 +119,7 @@ Before calling GitHub, validate the local encoding step: strict-base64-decode th
 
 Pass the exact runtime-generated base64 string as `content` to `create_blob` with `encoding: base64`; do not split, trim, append a newline, or manually edit it. Keep base64 out of user-facing chat. **Response rule:** a returned blob SHA is accepted only if it equals the locally computed expected Git blob SHA. Record path, expected SHA, returned SHA, and status immediately. If they differ, GitHub stored different bytes than intended: regenerate base64 from the authoritative saved raw file and retry once. If they still differ, preserve both responses, mark only that file blocked, and continue every remaining required upload and safe task; never add the mismatched blob to a tree. A preview that looks truncated or an argument that is not echoed is not itself a mismatch; compare the SHA values. A response with no SHA or an explicit error also gets one corrected retry. Attempt every required file even if another file's retry fails. Preserve matching successful SHAs. Create the required tree, commit, and ref update only after every required file has a matching SHA; never commit a knowingly incomplete manifest set. The public verifier independently checks committed bytes against the manifest SHA-256 values.
 
-**Pathless tool handoff:** The action's inline `content` string is the supported transfer from Python/runtime to GitHub; a local-path or file-reference parameter is not required. Pass the complete, round-trip-verified base64 string as `content` with `encoding: base64`. Do not print the payload in a normal user-facing response, but do include it in the tool call. Do not classify the absence of a path/file-reference argument as a blocker or API error. If the action schema lacks `content` or an actual call returns a payload-size/transfer error, record the exact evidence and use a supported file-transfer bridge or authenticated Git Data API client to create the blob from raw bytes. Never convert file contents to text.
+**Pathless tool handoff:** The action's inline `content` string is the supported transfer from Python/runtime to GitHub; a local-path or file-reference parameter is not required. Passing the exact complete base64 string generated from the saved bytes as the `content` argument is the expected handoff; this is not manual reconstruction or user-facing display. Do not retype, rebuild, trim, or transform that string. Do not classify the absence of a path/file-reference argument as a blocker or API error. If the action schema lacks `content` or an actual call returns a payload-size/transfer error, record the exact evidence and use a documented, already-authorized file-transfer bridge or authenticated Git Data API client to create the blob from raw bytes. Never convert file contents to text. If no supported route exists, report the actual schema/capability evidence; do not claim an upload was attempted when no call was issued.
 
 Use a finite upload loop: (1) prepare and locally round-trip one file's payload and compute its expected Git blob SHA; (2) call `create_blob`; (3) if returned SHA matches, checkpoint success and move to the next file; (4) if it differs, regenerate from raw bytes and retry once; (5) an explicit error or missing SHA also gets one corrected retry; (6) if retry fails or still mismatches, checkpoint that file as blocked and keep processing the remaining required files. After the loop, commit only a complete required set of matching blob SHAs. If any required file remains blocked, preserve all matching successful blob IDs and local deliverables, finish every other safe stage, and withhold the nonce. Do not turn one file's failure or uncertainty into a run-wide stop.
 
