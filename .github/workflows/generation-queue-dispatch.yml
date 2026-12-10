@@ -35,13 +35,13 @@ jobs:
           exit 1
 
       - name: Check out the queue coordinator
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: chatgpt-worker
           persist-credentials: false
 
       - name: Check out the private queue
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: hometownredesignsites/git-content-private
           ref: chatgpt-worker
