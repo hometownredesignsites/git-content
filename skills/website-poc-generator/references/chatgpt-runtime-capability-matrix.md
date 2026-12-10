@@ -71,7 +71,63 @@ For resilience to cell timeouts, separate generation, static validation, and bro
 
 ### GitHub publication response handling
 
-For each file, use the saved file's raw bytes as the sole payload source. Compute the QA/manifest byte count and SHA-256 from those bytes, base64-encode the same byte buffer, and strict-decode it locally once to confirm exact byte equality. Also compute the expected Git blob SHA from the raw bytes. If the local round-trip fails, discard the intermediate payload and regenerate once from the saved file; do not rebuild it from report text, a transcript, or a preview. If the source evidence file changed, rebuild the manifest from the final saved files; if a candidate changed, rerun its affected QA. Then call `create_blob` with `encoding: base64`. Accept the returned blob SHA only if it equals the locally computed expected Git blob SHA; record both and the result in the run checkpoint. A mismatch means the uploaded bytes differ: regenerate from the saved raw file and retry once. If it still differs, block only that file, preserve the exact responses, and continue all remaining required uploads and independent safe work. Attempt every required file. A truncated-looking preview is not itself a mismatch; expected-versus-returned SHA comparison decides. Do not read blobs back. Create the complete required tree/commit/ref update only when every required file has a matching SHA. The public verifier independently checks committed bytes against the QA and manifest SHA-256 values. After successful tree, commit, and non-forced ref-update responses, send the nonce. Read refs again only after a conflict or ambiguous timeout. Never print base64 in chat.
+#### Required upload diagnosis and recovery
+
+Use this as the decision procedure for every required candidate and evidence
+file. The exact-byte preparation and blob-identity rules in
+[`evidence-contracts.md`](evidence-contracts.md) remain authoritative; this
+section defines what to do when the runtime-to-GitHub handoff is difficult.
+
+1. **Prepare the real file, not a probe.** Read the finalized saved file as raw
+   bytes, calculate byte count, SHA-256, and expected Git blob SHA, then
+   base64-encode that same byte buffer and verify a strict local round-trip.
+   Do not make a synthetic repository write. For candidate files, make the
+   actual upload attempt immediately after the minimum pre-upload gate and
+   before full browser QA.
+2. **Call the supported GitHub blob operation.** Pass the complete generated
+   base64 in the operation's documented content field with base64 encoding.
+   Do not reject a payload based on its size, a shortened UI preview, or the
+   absence of a local-path field. If the call returns an error, missing SHA,
+   or mismatched SHA, preserve the actual response and make one corrected
+   retry from the saved bytes as specified in the evidence contract.
+3. **Use a transfer bridge only when evidence supports it.** If the tool schema
+   does not expose a content field, or the actual call reports a payload or
+   transport limit, check whether this runtime documents an authenticated Git
+   Data API client or Git CLI route that can read the saved file bytes and
+   preserve the required blob/tree/commit/non-forced-ref protocol. Use that
+   route only when it is already available and authorized; never search for,
+   print, copy, or ask the user to supply credentials. Do not switch to text
+   conversion, the Contents API, another worker/executor, or an undocumented
+   bridge. Record the precise capability check and response. If no supported
+   bridge exists, mark this file `BLOCKED` with the transfer path as
+   unavailable—not as a GitHub rejection—and continue every independent safe
+   task.
+4. **Separate attempted from unattempted.** In the checkpoint, record each
+   file's path, raw byte count, SHA-256, expected blob SHA, transfer method,
+   attempt number, whether a tool call was actually issued, exact response or
+   exception, returned blob SHA, and status. Use `NOT ATTEMPTED` only when no
+   call was issued; include the concrete reason. Never report only “transfer
+   failed,” “tool unavailable,” or “could not publish.” Do not include
+   base64 or credentials in the checkpoint or user-facing report.
+5. **Continue by phase.** A candidate-upload failure does not cancel full QA
+   against the frozen local bytes, evidence preparation, or the remaining
+   independent uploads. Record candidate checkpoint status before starting
+   full QA. Attempt evidence publication after full QA passes even if the
+   candidate checkpoint is still pending, while the live lock authorizes the
+   write. Do not create an incomplete required tree or send the nonce until
+   both complete private ref updates have succeeded and QA is `PASS`.
+6. **Respect the lock boundary.** Recheck the same assignment and lock before
+   each private ref update. The lock has no renewal; once expired or replaced,
+   stop production writes and continue only local QA, packaging, and reporting.
+   Resume publication only after rereading live state and obtaining a valid
+   lock under the lock protocol.
+
+An actual GitHub failure, a runtime handoff limitation, a local encoding
+mismatch, and an unattempted call are different conditions; preserve the
+evidence needed to tell them apart. A later continuation should resume the
+first incomplete checkpointed phase, not repeat successful generation or QA.
+
+For raw-byte preparation, blob identity, complete-tree construction, and non-forced ref updates, follow the single authoritative procedure in [the evidence contract](evidence-contracts.md). Do not read blobs back. Read a ref only after a conflict or ambiguous timeout. Never print base64 in chat.
 
 If a completed capability check establishes that Python or Chromium is unavailable, continue only the work that the remaining capabilities support. If files can still be written, generate and deliver them with unsupported exact-byte or browser checks marked BLOCKED and an appropriate PARTIAL/BLOCKED status; do not infer a pass. If the analysis service itself transiently errors, use the recovery procedure above before deciding that a capability is unavailable. If output storage is blocked, stop before source research and generation. Never infer a browser pass from HTML source or screenshots from another session.
 
