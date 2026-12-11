@@ -99,12 +99,15 @@ not a completed or verifier-ready production run. Make one GitHub blob call
 per HTML file, passing the complete runtime-generated base64 directly to the
 tool. The action's inline `content` string is the runtime-to-GitHub transfer
 channel; it does not need a local-path or file-reference argument. Pass the
-exact encoded string as `content` with `encoding: base64`, keeping it out of
-normal user-facing messages. Do not skip a required call because of a missing
-path argument or anticipated transfer limitation; act on actual tool
-responses. If the action schema lacks `content` or an actual call returns a
-payload-size/transfer error, record the exact evidence and use a supported
-transfer bridge or authenticated Git Data API client over raw bytes.
+exact Python-returned encoded string unchanged as the next tool call's
+`content` with `encoding: base64`. This normal tool-argument handoff is
+explicitly allowed; no file bridge or extra encoding layer is required. Keep
+the payload out of normal user-facing messages. Do not skip a required call
+because of a missing path argument or anticipated transfer limitation; act
+on actual tool responses. If the action schema lacks `content` or an actual
+call returns a payload-size/transfer error, record the exact evidence and use
+a supported transfer bridge or authenticated Git Data API client over raw
+bytes.
 
 This provisional HTML checkpoint preserves useful work if later evidence
 processing is interrupted. Then publish one composite `native-qa.json` and

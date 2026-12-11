@@ -14,7 +14,9 @@ verification. Workers never poll the full queue or choose a customer.
    contract (`chatgpt_worker/GENERATION_WORKER_CONTRACT.md`) from
    `hometownredesignsites/git-content:chatgpt-worker`. Follow those fetched
    copies, not cached skill text or older saved task instructions. Record the
-   branch and commit SHA in the run checkpoint. Then read the live private
+   branch and commit SHA when exposed; if files were fetched but the commit
+   SHA is unavailable, record that limitation plus each fetched blob SHA and
+   continue. Then read the live private
    queue README and schemas from
    `hometownredesignsites/git-content-private:chatgpt-worker`. Do this before
    reading the assignment or lock. If the current public instructions cannot
@@ -73,9 +75,10 @@ verification. Workers never poll the full queue or choose a customer.
    wrong-template candidates as a provisional checkpoint. Create one GitHub
    blob per file with its complete runtime-generated base64; the action's
    inline `content` string is the runtime-to-GitHub transfer channel, so no
-   local-path or file-reference argument is needed. Pass the exact string as
-   the `content` tool argument with `encoding: base64`, keeping it out of
-   normal user-facing messages. Do not defer or skip a call based on an
+   local-path or file-reference argument is needed. Passing the exact Python
+   result unchanged as the next GitHub tool's `content` argument is the
+   intended transfer and is allowed; no additional file bridge is required. Keep it
+   out of normal user-facing messages. Do not defer or skip a call based on an
    anticipated transfer issue or missing path argument. If the action schema
    lacks `content` or an actual call reports a payload-size/transfer error,
    record the exact evidence and use a supported transfer bridge or

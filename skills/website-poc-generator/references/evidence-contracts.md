@@ -47,10 +47,11 @@ pre-upload gate, before full browser QA, to the assigned private results path:
 This candidate checkpoint is a required publication stage, not an optional
 recovery suggestion. Upload all three HTML files together before proceeding
 to full browser QA. Do not finish a queue run with candidate files only in
-local storage. Create one GitHub blob per file and pass the complete
-runtime-generated base64 directly to that call; do not manually transcribe,
-shorten, or reconstruct payloads. A presumed size or encoding limitation is
-not a reason to skip the call.
+local storage. Create one GitHub blob per file, passing the complete
+runtime-generated base64 as the action's `content` string. Supplying the
+unchanged Python result as the next tool argument is the required handoff; it
+is the intended route and does not require a separate file bridge.
+A presumed size or encoding limitation is not a reason to skip the call.
 
 After full QA, publish evidence to the existing private `temp` branch under:
 
@@ -115,11 +116,11 @@ expected_blob_sha = hashlib.sha1(
 payload  # Return this complete value in the intermediate tool result.
 ```
 
-Python reads the file; the GitHub connector receives the payload. Separate filesystem access is expected, and a local-path argument is unnecessary when `create_blob` accepts `content` with base64 encoding. After Python returns the complete payload, immediately pass that exact value unchanged as `create_blob.content` with `encoding: base64`. Do not include the payload in user-facing status or final text.
+Python reads the file; the GitHub connector receives the payload. Separate filesystem access is expected, and a local-path argument is unnecessary when `create_blob` accepts `content` with base64 encoding. After Python returns the complete payload, immediately pass that exact value unchanged as `create_blob.content` with `encoding: base64`. This string argument is the actual file transfer through the GitHub API. Passing it unchanged is the intended tool-value handoff; no other bridge is needed. Do not include the payload in user-facing status or final text.
 
 For every file, checkpoint: path, byte count, SHA-256, expected blob SHA, whether the complete payload appeared in the Python result, whether `create_blob` was called, attempt number, exact tool response, returned blob SHA, and status. A complete payload in the Python result requires an immediate blob call; do not stop between these steps or treat separate runtimes, an unavailable path argument, or a shortened preview as blockers.
 
-Use `NOT ATTEMPTED` only when no blob call was issued. It requires a concrete reason, such as the Python result demonstrably omitting/truncating the payload, the content field being absent, or the lock no longer authorizing writes. Record the exact observed evidence. Do not call that a GitHub rejection unless GitHub returned an error. If the Python output is incomplete, make one bounded fresh per-file encoding/output attempt; if it remains incomplete, record the observed output limit and use only a documented, already-authorized raw-byte bridge if available.
+Use `NOT ATTEMPTED` only when no blob call was issued. It requires a concrete reason, such as the Python result demonstrably omitting/truncating the payload, the content field being absent, or the lock no longer authorizing writes. Record the exact observed evidence. Do not call that a GitHub rejection unless GitHub returned an error. If the Python output is incomplete, make one bounded fresh per-file encoding/output attempt; if it remains incomplete, record the observed output limit and use only a documented, already-authorized raw-byte bridge if available. A statement that no safe file-to-function bridge exists is insufficient when the schema already accepts string `content`; the string argument is the documented transfer route and must be attempted.
 
 If a call returns an error, no SHA, or a SHA different from the expected Git blob SHA, preserve the exact response and retry once using a newly generated payload from the authoritative saved bytes. A returned SHA is accepted only when it matches. If the retry also fails, mark only that file `BLOCKED` and continue the remaining files. Never add a mismatched or unverified blob to a tree. A preview that looks truncated is not a mismatch; compare the returned SHA. Preserve matching blobs and create the required tree/commit/ref update only when every required file has a matching blob SHA. Withhold the nonce until both private ref updates succeed.
 
