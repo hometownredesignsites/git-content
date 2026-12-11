@@ -101,7 +101,7 @@ Use this same per-file gate for candidates and required evidence. Process **one 
 
 `READ_VERIFIED → PAYLOAD_RETURNED → BLOB_CALL_ISSUED → SHA_MATCHED`
 
-Read each finalized file as raw bytes. Compute its byte count, manifest SHA-256 when applicable, and expected Git blob SHA from those bytes. Base64-encode the same byte buffer and verify a strict round-trip. Do not read as text, reserialize JSON, normalize line endings, or reconstruct content from a report or preview.
+Read each finalized file as raw bytes. Compute its byte count, manifest SHA-256 when applicable, and expected Git blob SHA from those bytes. Base64-encode that same byte buffer. Do not read as text, reserialize JSON, normalize line endings, or reconstruct content from a report or preview. A local base64 decode-and-compare may be used as an optional sanity check, but is not a publication gate; the returned Git blob SHA matching the expected SHA computed from the raw bytes is the authoritative end-to-end integrity check.
 
 ```python
 import base64
@@ -109,14 +109,13 @@ import hashlib
 
 raw = path.read_bytes()
 payload = base64.b64encode(raw).decode("ascii")
-assert base64.b64decode(payload, validate=True) == raw
 expected_blob_sha = hashlib.sha1(
     b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw
 ).hexdigest()
 payload  # Return this complete value in the intermediate tool result.
 ```
 
-Python reads the file; the GitHub connector receives the payload. Separate filesystem access is expected, and a local-path argument is unnecessary when `create_blob` accepts `content` with base64 encoding. After Python returns the complete payload, immediately pass that exact value unchanged as `create_blob.content` with `encoding: base64`. This string argument is the actual file transfer through the GitHub API. Passing it unchanged is the intended tool-value handoff; no other bridge is needed. Do not include the payload in user-facing status or final text.
+Python reads the file; the GitHub connector receives the payload. Separate filesystem access is expected, and a local-path argument is unnecessary when `create_blob` accepts `content` with base64 encoding. After Python returns the complete payload, immediately pass that exact value unchanged as `create_blob.content` with `encoding: base64`. This string argument is the actual file transfer through the GitHub API. Passing it unchanged is the intended tool-value handoff; no other bridge is needed. The returned Git blob SHA matching the expected SHA is the end-to-end byte-integrity check; do not read the remote file back as text to compare representations. Do not include the payload in user-facing status or final text.
 
 For every file, checkpoint: path, byte count, SHA-256, expected blob SHA, whether the complete payload appeared in the Python result, whether `create_blob` was called, attempt number, exact tool response, returned blob SHA, and status. A complete payload in the Python result requires an immediate blob call; do not stop between these steps or treat separate runtimes, an unavailable path argument, or a shortened preview as blockers.
 
