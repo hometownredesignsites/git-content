@@ -25,6 +25,33 @@ each account a separate update message. If none of the available GitHub read
 routes can fetch the current files, do not begin production work or modify
 queue state; report the exact failed read so the instructions can be refreshed.
 
+## Invocation intent
+
+Classify the current invocation before acting:
+
+- **Scheduled production invocation:** When this skill is invoked by the user's
+  enabled recurring `Website POC Worker` task, that scheduled invocation is
+  authorization to process one live assigned job under this skill. Refresh
+  instructions, inspect the current inbox and job, complete the required
+  preflight and publication-capability check, acquire or resume the matching
+  lock, and continue through the worker workflow. Do not stop after reporting
+  that a job exists, and do not treat a previous message saying “no worker run
+  launched” as a prohibition on this separate scheduled invocation.
+- **Explicit run request:** A direct user request to run or resume the worker is
+  authorization to process one live assigned job under this skill, subject to
+  all preflight, lock, QA, and publication gates.
+- **Queue lookup or task editing:** A user asking only whether a job exists,
+  or asking to edit the recurring task's instructions or schedule, does not by
+  itself start production work. For a queue lookup, report live state only. For
+  task editing, change only the task configuration requested and do not read or
+  mutate production queue state unless separately requested.
+
+These boundaries apply to the current request, not to later scheduled
+invocations. A previous queue lookup or task-editing response does not cancel
+the enabled worker task. Conversely, the recurring task's authorization never
+allows claiming a different job, bypassing a safety gate, or changing queue
+completion or handoff state.
+
 ## Goal
 Given an existing business website URL, create exactly three independent files:
 - `candidate-forty.html`
