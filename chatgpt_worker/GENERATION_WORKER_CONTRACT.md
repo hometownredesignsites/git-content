@@ -107,19 +107,22 @@ payload-size/transfer error, record the exact evidence and use a supported
 transfer bridge or authenticated Git Data API client over raw bytes.
 
 This provisional HTML checkpoint preserves useful work if later evidence
-processing is interrupted. Then publish the candidate-matched QA and text
-evidence, plus any binary evidence the GitHub integration can transfer
-exactly, and `manifest.json` to the existing private `temp` branch under:
+processing is interrupted. Then publish one composite `native-qa.json` and
+`manifest.json` to the existing private `temp` branch under:
 
 `evidence/<job-id>/lock-<lock-id>/`
 
-Publishing every required evidence file and its manifest is required for a
-completed production run after full QA passes. Make one GitHub blob call per
-required evidence file, then create the evidence tree, commit, and update the
-existing `temp` ref as instructed. If an upload call fails or returns no blob
-SHA, correct the request and retry once. If a real GitHub error persists,
-mark only that publication stage `BLOCKED`, preserve its exact response, and
-continue all remaining safe independent work. Do not send the nonce yet.
+`native-qa.json` retains the verifier-required top-level QA wire format and
+contains `source_summary`, `repair_history`, and `run_state_snapshot` sections.
+Keep the mutable `run-state.json` checkpoint and readable `index.md` local;
+do not create or publish separate `repairs.json`, `run-state.json`, or
+`index.md` files. The manifest lists only the composite `native-qa.json` and
+excludes itself. After full QA passes, upload those two required files, then
+create the evidence tree, commit, and update the existing `temp` ref. If an
+upload call fails or returns no blob SHA, correct the request and retry once.
+If a real GitHub error persists, mark only that publication stage `BLOCKED`,
+preserve its exact response, and continue all remaining safe independent
+work. Do not send the nonce yet.
 
 **Failure recovery:** Do not stop based on an anticipated limitation. Make the
 required call; if it returns an error or no required response value, correct

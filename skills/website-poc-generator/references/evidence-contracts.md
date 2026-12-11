@@ -11,10 +11,10 @@ Save these standalone documents at the output root:
 - `candidate-forty.html`
 - `candidate-landed.html`
 - `candidate-story.html`
-- `evidence/native-qa.json`
-- `evidence/index.md`
+- `evidence/native-qa.json` as the single published evidence document
+- `evidence/index.md` as a local-only readable companion, generated from the JSON when useful
 - Candidate-specific viewport and contact screenshots when the runtime and publication route support them. Capture and inspect screenshots for QA when supported; if the GitHub tool cannot accept their exact local bytes, keep them in the local deliverable and mark them `local_only` in `native-qa.json` and `index.md`.
-- `evidence/run-state.json` as a resumable local checkpoint.
+- `evidence/run-state.json` as a mutable local-only checkpoint; never include it as a separate manifest entry or upload it.
 
 The checkpoint records the current `job_id`, `lock_id`, local output path,
 last completed phase, `publication_capability` and the inspected tool/schema
@@ -64,29 +64,35 @@ in the manifest. Include the job ID and lock ID, `created_at_utc`, and an
 expired entries from the existing `temp` branch. Never create a new evidence
 branch or put customer data in the public repository.
 
-After QA passes, publishing every required manifest-listed evidence file and
-the manifest is also mandatory. Do not finish with required evidence only in
-local storage, or with only the HTML checkpoint published. Use one GitHub
-blob call per required file, then create the tree and commit on the existing
-`temp` branch. If a write explicitly fails or returns no blob SHA, correct the
+After QA passes, publish the composite `native-qa.json` and its separate
+`manifest.json`; these are the only required evidence blobs. Do not finish
+with required evidence only in local storage, or with only the HTML checkpoint
+published. Use one GitHub blob call for `native-qa.json` and one for the
+manifest, then create the complete tree and commit on the existing `temp`
+branch. If a write explicitly fails or returns no blob SHA, correct the
 request and retry once. On a persistent actual GitHub error, preserve
 successful writes and exact error details, resume the missing stage under a
 valid lock, and withhold the nonce until both private ref updates succeed.
 
 ### No bundle or packaging prerequisite
 
-Upload the required files individually from the evidence directory. A ZIP,
-transfer bundle, attachment-preparation tool, or other aggregation step is an
-optional convenience and must never gate publication. After the evidence
-files are final, save `manifest.json` in the evidence directory and upload it
-as its own required file; it is intentionally excluded from its own manifest
-entries. Iterate over each manifest-listed file and then the manifest,
-preparing the base64 payload directly from that file's raw bytes using the
-file-to-blob procedure below. Do not wait for or invoke a separate tool to
-package the manifest or assemble a bundle. If an optional bundle cannot be
-created, continue direct per-file uploads. Only an unavailable required source
-file, an actual failed upload after its corrected retry, a changed lock, or
-another explicit contract condition can block that file or publication stage.
+Create one composite `native-qa.json` containing the verifier-required QA
+fields plus named `source_summary`, `repair_history`, and `run_state_snapshot`
+sections. Keep the exact verifier fields and candidate results at the JSON
+top level; additional sections must not replace, rename, or weaken them. Put
+each candidate's repair history in `repair_history`, source citations and
+limitations in `source_summary`, and the final resumable checkpoint snapshot
+in `run_state_snapshot`. Keep updating the separate local `run-state.json`
+during work; the snapshot is captured when the composite evidence is
+finalized.
+
+Do not create separate `repairs.json` or upload `run-state.json` or
+`index.md`. The index may be generated locally from the composite JSON for
+human review. The manifest lists exactly the required published evidence
+payload, `evidence/<job-id>/lock-<lock-id>/native-qa.json`; it excludes itself
+and all local-only files and screenshots. The manifest remains a separate
+required upload because it cannot list its own digest. A ZIP or other
+packaging step is unnecessary and must never gate these two uploads.
 
 ### Exact file-to-blob transfer
 
@@ -146,6 +152,14 @@ template with final filename, byte count, SHA-256, static checks, browser and
 version when available, desktop/tablet/mobile results, interactions,
 screenshots, failures, and repairs. Record Python, Playwright, Chromium,
 rendering, byte-integrity, and screenshot capabilities actually used.
+
+Keep the required verifier fields at the top level and include these additional
+sections in the same JSON: `source_summary` (verified facts, sources, and
+limitations), `repair_history` (all candidate repairs and their before/after
+digests), and `run_state_snapshot` (job/lock IDs, last completed phase,
+publication states, and next recovery action). These sections consolidate
+information that used to be split across files. They do not change the
+verifier's required top-level QA shape.
 
 Keep the complete candidate results required by the verifier inline in
 `native-qa.json`; do not replace them with sidecar references. It must include

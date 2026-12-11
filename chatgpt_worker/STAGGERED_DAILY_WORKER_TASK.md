@@ -98,12 +98,15 @@ verification. Workers never poll the full queue or choose a customer.
    separators prevent the palette from resolving, replace only those
    separators with actual newlines and verify all nine palette properties in
    computed style. Update evidence and manifest to the final candidate bytes.
-6. Publish every required evidence file and the seven-day manifest to the
-   existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
-   Upload each saved evidence file directly, including `manifest.json` as a
-   separate required file. Do not make a ZIP, transfer bundle, or separate
-   file-preparation tool a prerequisite; if one is unavailable, use the
-   per-file raw-byte upload procedure in the skill. A generic analysis-service
+6. Publish the composite `native-qa.json` and seven-day `manifest.json` to
+   the existing private `temp` branch at `evidence/<job-id>/lock-<lock-id>/`.
+   The QA JSON retains the exact verifier-required top-level fields and
+   includes `source_summary`, `repair_history`, and `run_state_snapshot`
+   sections. Keep mutable `run-state.json` and readable `index.md` local-only;
+   do not upload separate `repairs.json`, `run-state.json`, or `index.md`
+   files. The manifest lists only `native-qa.json` and is uploaded separately.
+   Do not make a ZIP, transfer bundle, or separate file-preparation tool a
+   prerequisite; use the per-file raw-byte upload procedure in the skill. A generic analysis-service
    error is not an upload result: perform the bounded same-invocation recovery
    and do not stop with “try again later” or wait for a new user request.
    Respect explicit quota/reset limits and never switch workers or executors to
