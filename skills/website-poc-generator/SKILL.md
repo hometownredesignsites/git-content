@@ -138,6 +138,8 @@ publication requirements to satisfy this progress gate.
 
 Treat the workflow as independently checkpointed phases, not one all-or-nothing attempt. For each operational failure, follow that step's bounded retry rule. If the corrected retry also fails, mark only that step `BLOCKED`, preserve the exact tool response and artifacts already completed, and continue every remaining safe, independent task. A blocked status must be backed by an observed failure: record the operation and tool, whether a call was made, the exact response or exception, attempt count, expected/returned identifiers when applicable, last successful checkpoint, and next safe action. If the call could not be formed or invoked, mark it `NOT ATTEMPTED` only with the exact observed interface response or capability evidence; a missing shared path is not enough when `content` is available. Do not describe an unissued call as a GitHub rejection. Generic statements such as “transfer failed,” “tool unavailable,” or “could not publish” are not sufficient. Do not return a generic “blocked” report while QA, evidence preparation, candidate delivery, or other authorized work remains possible.
 
+For every required candidate or evidence blob, use this two-attempt state machine: `READY -> FIRST_CALL -> MATCHED` or `MISMATCH/ERROR -> REBUILT_PAYLOAD -> RETRY_CALL -> MATCHED` or `BLOCKED`. A first mismatch, error, or missing SHA is **not** a terminal result: immediately regenerate base64 from the authoritative saved raw file, verify the regenerated payload decodes byte-for-byte to that file and still computes to the same expected Git blob SHA, then issue exactly one corrected retry. Record each call's exact response and expected/returned SHA before proceeding. If the retry also fails, mark only that file `BLOCKED`; continue every other required-file upload and all safe independent QA/evidence work. Do not add a mismatched blob to a tree or commit a tree missing a required file. If the lock stops authorizing writes before retry, stop GitHub writes and record `RETRY_DEFERRED_LOCK_LOST`. Before a terminal report, check that no required-file ledger entry remains `MISMATCH`, `ERROR`, `RETRY_PENDING`, or `NOT_ATTEMPTED` when a supported route and valid lock remain available.
+
 - If the provisional candidate upload still fails after its corrected retry, continue full static and available Chromium QA against the frozen local HTML bytes. Finish the per-candidate results, build and save the complete evidence package locally, and provide links to every saved HTML/evidence file. Do not claim the candidate ref was published.
 - If native QA passes, attempt the required evidence publication even when candidate publication is still pending, provided the current assignment and lock still authorize writes and the evidence exactly describes the frozen candidate bytes. Record each branch update separately. This permits recovery of either missing publication stage; a later continuation must publish/confirm the candidate set before signaling.
 - If evidence publication fails after its retry, do not abandon candidate publication or discard QA. Finish every remaining candidate/evidence operation that can still be completed safely, retain the full evidence package locally, and report the missing stage precisely.
@@ -234,7 +236,8 @@ evidence only on local storage or with only the HTML checkpoint published.
 Create one blob per required evidence file, passing its complete
 runtime-generated base64 payload directly to the GitHub call. Require
 successful responses from all required blob, tree, commit, and ref-update
-calls. Retry a failed or incomplete write once with a corrected request. A
+calls. Retry each failed or incomplete required-file write once with a corrected
+payload/request under the two-attempt state machine above. A
 presumed payload-size, encoding, transcription, or tool limitation is not a
 substitute for making the required call. If a real GitHub error persists,
 preserve the successful writes and exact error, then resume the missing
@@ -254,8 +257,9 @@ both private commits succeed. Do not change job completion or handoff state.
 Screenshot retention is optional best-effort and is not a publication gate.
 Capture and inspect screenshots locally for QA. After preparing the required
 candidate and evidence files, make at most one `create_blob` attempt per
-screenshot, passing its runtime-generated base64 string unchanged as the tool
-argument. Add a screenshot blob
+optional screenshot, passing its runtime-generated base64 string unchanged as
+the tool argument. Required candidate and evidence files follow the two-attempt
+retry rule; optional screenshots are never retried. Add a screenshot blob
 to the evidence tree only when that call returns successfully. Store uploaded
 copies under `evidence/<job-id>/lock-<lock-id>/optional-screenshots/` and do
 not list them in `manifest.json`; the verifier checks required manifest files
@@ -284,10 +288,12 @@ Git blob SHAs, commit on the existing branch head, and update refs with
 `force: false`. If a ref update
 conflicts, reread the ref and rebuild on the latest head; make one corrected
 non-forced retry. On a timeout or uncertain ref result, reread the ref to see
-whether the write succeeded before retrying. For an explicit failed file
-upload, missing blob SHA, or returned-SHA mismatch, correct the request and
-retry that file once. Preserve matching successful writes and exact failure
-details while recovering. Send the nonce once both complete private ref
+whether the write succeeded before retrying. For an explicit failed required-file
+upload, missing blob SHA, or returned-SHA mismatch, immediately regenerate and
+verify the payload from the exact saved bytes, then retry that file once. Do not
+stop or return a partial report while that retry remains pending. Preserve
+matching successful writes and exact failure details while recovering. Send the
+nonce once both complete private ref
 updates return success;
 the public verifier checks actual file bytes, manifest hashes, and candidate
 QA before it completes the job. Do not perform duplicate remote readback or
