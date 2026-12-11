@@ -73,35 +73,34 @@ For resilience to cell timeouts, separate generation, static validation, and bro
 
 #### Required upload diagnosis and recovery
 
-Use this as the decision procedure for every required candidate and evidence
+Use this short decision procedure for every required candidate and evidence
 file. The exact-byte preparation and blob-identity rules in
-[`evidence-contracts.md`](evidence-contracts.md) remain authoritative; this
-section defines what to do when the runtime-to-GitHub handoff is difficult.
+[`evidence-contracts.md`](evidence-contracts.md) are authoritative.
 
-1. **Prepare the real file, not a probe.** Read the finalized saved file as raw
+1. **Prepare and transfer the real file.** Read the finalized saved file as raw
    bytes, calculate byte count, SHA-256, and expected Git blob SHA, then
    base64-encode that same byte buffer and verify a strict local round-trip.
-   Do not make a synthetic repository write. For candidate files, make the
-   actual upload attempt immediately after the minimum pre-upload gate and
-   before full browser QA.
-2. **Call the supported GitHub blob operation.** Pass the complete generated
-   base64 in the operation's documented content field with base64 encoding.
-   Do not reject a payload based on its size, a shortened UI preview, or the
-   absence of a local-path field. If the call returns an error, missing SHA,
-   or mismatched SHA, preserve the actual response and make one corrected
-   retry from the saved bytes as specified in the evidence contract.
-3. **Use a transfer bridge only when evidence supports it.** If the tool schema
-   does not expose a content field, or the actual call reports a payload or
-   transport limit, check whether this runtime documents an authenticated Git
-   Data API client or Git CLI route that can read the saved file bytes and
-   preserve the required blob/tree/commit/non-forced-ref protocol. Use that
-   route only when it is already available and authorized; never search for,
-   print, copy, or ask the user to supply credentials. Do not switch to text
-   conversion, the Contents API, another worker/executor, or an undocumented
-   bridge. Record the precise capability check and response. If no supported
-   bridge exists, mark this file `BLOCKED` with the transfer path as
-   unavailable—not as a GitHub rejection—and continue every independent safe
-   task.
+   Python reads the file; GitHub does not need local filesystem access. When
+   `create_blob` accepts `content` with base64 encoding, expose the complete
+   payload in the intermediate Python tool result and immediately pass that
+   exact value unchanged as the GitHub argument. This is the supported
+   pathless handoff. For candidates, make the real upload immediately after
+   the minimum pre-upload gate and before full browser QA.
+2. **Do not stop at anticipated limitations.** Do not reject a payload based
+   on a presumed size, shortened preview, absent path parameter, or separate
+   Python/GitHub environments. Do not label a file `NOT ATTEMPTED` until the
+   exact handoff was tried. If the call returns an error, missing SHA, or
+   mismatched SHA, preserve the actual response and make one corrected retry
+   from the saved bytes as specified in the evidence contract.
+3. **Use another bridge only after a demonstrated failure.** If the schema
+   lacks `content`, or the actual handoff/call demonstrates a payload or
+   transport limit, check for a documented, already-authorized raw-byte Git
+   Data API client or Git CLI route. Never search for, print, copy, or ask the
+   user to supply credentials. Do not switch to text conversion, the Contents
+   API, another worker/executor, or an undocumented bridge. Record the exact
+   evidence. If no supported route remains after the concrete attempt and
+   bounded recovery, mark only that file `BLOCKED` and continue independent
+   safe work; do not call it a GitHub rejection unless GitHub returned one.
 4. **Separate attempted from unattempted.** In the checkpoint, record each
    file's path, raw byte count, SHA-256, expected blob SHA, transfer method,
    attempt number, whether a tool call was actually issued, exact response or
@@ -127,7 +126,7 @@ mismatch, and an unattempted call are different conditions; preserve the
 evidence needed to tell them apart. A later continuation should resume the
 first incomplete checkpointed phase, not repeat successful generation or QA.
 
-For raw-byte preparation, blob identity, complete-tree construction, and non-forced ref updates, follow the single authoritative procedure in [the evidence contract](evidence-contracts.md). Do not read blobs back. Read a ref only after a conflict or ambiguous timeout. Never print base64 in chat.
+For raw-byte preparation, exact tool handoff, blob identity, complete-tree construction, and non-forced ref updates, follow the single authoritative procedure in [the evidence contract](evidence-contracts.md). Do not read blobs back. Read a ref only after a conflict or ambiguous timeout. Keep base64 out of user-facing chat; it may appear only in the intermediate tool result needed for the GitHub argument.
 
 If a completed capability check establishes that Python or Chromium is unavailable, continue only the work that the remaining capabilities support. If files can still be written, generate and deliver them with unsupported exact-byte or browser checks marked BLOCKED and an appropriate PARTIAL/BLOCKED status; do not infer a pass. If the analysis service itself transiently errors, use the recovery procedure above before deciding that a capability is unavailable. If output storage is blocked, stop before source research and generation. Never infer a browser pass from HTML source or screenshots from another session.
 
