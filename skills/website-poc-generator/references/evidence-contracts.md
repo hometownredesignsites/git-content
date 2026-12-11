@@ -90,7 +90,11 @@ another explicit contract condition can block that file or publication stage.
 
 ### Exact file-to-blob transfer
 
-Use the final saved file as the only payload source. Finish writing it first, then read it as raw bytes. Compute the QA/manifest byte count and SHA-256 from those bytes. Generate the upload value from that same byte buffer with base64; do not read as text, reserialize JSON, normalize line endings, or reconstruct from a report, transcript, or tool preview. When Python and GitHub are separate tools, return the complete `payload` in the Python tool result as an intermediate transfer value, then use that exact value unchanged in the GitHub tool call. This internal tool handoff is not user-facing chat and is not manual reconstruction. Do not omit the payload from the tool result on the assumption that a local variable can be shared across tools:
+Use this same per-file gate for candidates and required evidence. Process **one file at a time** and update the checkpoint before moving on:
+
+`READ_VERIFIED → PAYLOAD_RETURNED → BLOB_CALL_ISSUED → SHA_MATCHED`
+
+Read each finalized file as raw bytes. Compute its byte count, manifest SHA-256 when applicable, and expected Git blob SHA from those bytes. Base64-encode the same byte buffer and verify a strict round-trip. Do not read as text, reserialize JSON, normalize line endings, or reconstruct content from a report or preview.
 
 ```python
 import base64
@@ -102,39 +106,20 @@ assert base64.b64decode(payload, validate=True) == raw
 expected_blob_sha = hashlib.sha1(
     b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw
 ).hexdigest()
-payload  # Return this exact value in the intermediate tool result for create_blob.
+payload  # Return this complete value in the intermediate tool result.
 ```
 
-This expected value is GitHub's Git blob object ID (SHA-1 for these GitHub
-repositories); it is separate from the manifest's SHA-256. Compute it from the
-same raw bytes used for the payload, not from decoded text or reconstructed
-JSON.
+Python reads the file; the GitHub connector receives the payload. Separate filesystem access is expected, and a local-path argument is unnecessary when `create_blob` accepts `content` with base64 encoding. After Python returns the complete payload, immediately pass that exact value unchanged as `create_blob.content` with `encoding: base64`. Do not include the payload in user-facing status or final text.
 
-Never "repair" a mismatch by changing the manifest's expected byte count or
-SHA-256 to match an unexpected remote blob. The manifest must describe the
-authoritative saved evidence and candidate files. Correct the transfer from
-those files; rebuild the manifest only when an authoritative local file was
-intentionally changed, then rerun any affected QA.
+For every file, checkpoint: path, byte count, SHA-256, expected blob SHA, whether the complete payload appeared in the Python result, whether `create_blob` was called, attempt number, exact tool response, returned blob SHA, and status. A complete payload in the Python result requires an immediate blob call; do not stop between these steps or treat separate runtimes, an unavailable path argument, or a shortened preview as blockers.
 
-Before calling GitHub, validate the local encoding step: strict-base64-decode the generated string and confirm the decoded bytes exactly equal the original byte buffer. If this check fails, discard the encoded payload and regenerate it once from the saved raw file. If a reconstructed/intermediate copy has a different SHA-256, do not upload that copy; regenerate from the authoritative saved file and verify the local round-trip. If the saved evidence file itself changed, recompute its metadata and rebuild the manifest from the final saved files. If a candidate changed after QA, rerun the affected QA before publication.
+Use `NOT ATTEMPTED` only when no blob call was issued. It requires a concrete reason, such as the Python result demonstrably omitting/truncating the payload, the content field being absent, or the lock no longer authorizing writes. Record the exact observed evidence. Do not call that a GitHub rejection unless GitHub returned an error. If the Python output is incomplete, make one bounded fresh per-file encoding/output attempt; if it remains incomplete, record the observed output limit and use only a documented, already-authorized raw-byte bridge if available.
 
-Pass the exact runtime-generated base64 string as `content` to `create_blob` with `encoding: base64`; do not split, trim, append a newline, or edit it. Never include the payload in the user-facing status or final response. **Response rule:** a returned blob SHA is accepted only if it equals the locally computed expected Git blob SHA. Record path, expected SHA, returned SHA, and status immediately. If they differ, GitHub stored different bytes than intended: regenerate base64 from the authoritative saved raw file and retry once. If they still differ, preserve both responses, mark only that file blocked, and continue every remaining required upload and safe task; never add the mismatched blob to a tree. A preview that looks truncated or an argument that is not echoed is not itself a mismatch; compare the SHA values. A response with no SHA or an explicit error also gets one corrected retry. Attempt every required file even if another file's retry fails. Preserve matching successful SHAs. Create the required tree, commit, and ref update only after every required file has a matching SHA; never commit a knowingly incomplete manifest set. The public verifier independently checks committed bytes against the manifest SHA-256 values.
+If a call returns an error, no SHA, or a SHA different from the expected Git blob SHA, preserve the exact response and retry once using a newly generated payload from the authoritative saved bytes. A returned SHA is accepted only when it matches. If the retry also fails, mark only that file `BLOCKED` and continue the remaining files. Never add a mismatched or unverified blob to a tree. A preview that looks truncated is not a mismatch; compare the returned SHA. Preserve matching blobs and create the required tree/commit/ref update only when every required file has a matching blob SHA. Withhold the nonce until both private ref updates succeed.
 
-**Pathless tool handoff:** Python is the file reader; the GitHub connector is the blob writer. Separate filesystem access is expected. A local path or file-reference parameter is not needed when `create_blob` accepts `content` and base64 encoding. The required sequence is: (1) read exact bytes and produce/round-trip the complete base64 payload in Python; (2) expose that complete value only in the intermediate Python tool result; (3) immediately pass that exact value, unchanged, as `create_blob.content` with `encoding: base64`; (4) compare the returned blob SHA with the locally computed expected SHA. Do not stop after inspecting the schema, claim a missing path is a blocker, or mark a file `NOT ATTEMPTED` without first trying this handoff. If tool output or an actual GitHub call demonstrably cannot carry the value, record the precise truncation/size/error evidence and use a documented, already-authorized raw-byte bridge if available. Never convert file contents to text. Only report no supported route after this concrete attempt and recovery; do not call it a GitHub rejection unless GitHub returned an error.
+The expected Git blob SHA (GitHub uses SHA-1 for these repositories) is distinct from the manifest SHA-256. Never change a manifest digest to match an unexpected remote blob. If an authoritative saved file intentionally changes, recompute its metadata and rebuild the manifest; if a candidate changes after QA, rerun the affected QA before publication. The verifier checks committed bytes against the manifest SHA-256 values.
 
-Use a finite upload loop: (1) prepare and locally round-trip one file's payload and compute its expected Git blob SHA; (2) call `create_blob`; (3) if returned SHA matches, checkpoint success and move to the next file; (4) if it differs, regenerate from raw bytes and retry once; (5) an explicit error or missing SHA also gets one corrected retry; (6) if retry fails or still mismatches, checkpoint that file as blocked and keep processing the remaining required files. After the loop, commit only a complete required set of matching blob SHAs. If any required file remains blocked, preserve all matching successful blob IDs and local deliverables, finish every other safe stage, and withhold the nonce. Do not turn one file's failure or uncertainty into a run-wide stop.
-
-Do not stop before attempting
-required HTML or evidence uploads based on an anticipated transfer problem;
-report a concrete GitHub response only after making the call. Screenshot
-retention is best-effort:
-
-Do not stop based on an anticipated transfer problem: make the required calls
-and report their actual responses. If a required call errors or returns no
-blob SHA, correct the request and retry once. If an actual error persists,
-include the operation and exact error, preserve completed work, and resume the
-missing publication stage under a valid lock. Send the public nonce only after
-both private commits succeed. Do not change job completion or handoff state.
+Screenshot retention is best-effort:
 
 attempt at most one upload per screenshot, passing runtime-generated base64
 directly as the tool argument without manually transcribing or reconstructing

@@ -69,66 +69,11 @@ If a separate packaging, archive, or file-preparation tool is unavailable, this 
 
 For resilience to cell timeouts, separate generation, static validation, and browser QA into bounded batches. Generate and save one candidate at a time, then verify its saved bytes before proceeding. Prefer one candidate and one viewport/check group per cell; never combine all candidates, all viewports, repairs, and evidence packaging into one long cell. Save each check result and screenshot immediately and checkpoint before the next unit. Use `try/finally` for browser closure and checkpoint only after the associated output has been verified. A failure in one unit must not discard results already saved for other candidates or viewports.
 
-### GitHub publication response handling
+### GitHub publication recovery
 
-#### Required upload diagnosis and recovery
+Use the single per-file upload gate in [the evidence contract](evidence-contracts.md) for all candidate and required evidence blobs. Do not duplicate its byte-transfer procedure here. Track each file through `READ_VERIFIED → PAYLOAD_RETURNED → BLOB_CALL_ISSUED → SHA_MATCHED`; call GitHub immediately when the complete payload is returned, and record the actual result before moving to the next file. A missing path parameter, separate Python/GitHub runtimes, or an abbreviated preview is not a failure. `NOT ATTEMPTED` requires concrete evidence that no call could be issued, and a GitHub rejection requires an actual GitHub error response.
 
-Use this short decision procedure for every required candidate and evidence
-file. The exact-byte preparation and blob-identity rules in
-[`evidence-contracts.md`](evidence-contracts.md) are authoritative.
-
-1. **Prepare and transfer the real file.** Read the finalized saved file as raw
-   bytes, calculate byte count, SHA-256, and expected Git blob SHA, then
-   base64-encode that same byte buffer and verify a strict local round-trip.
-   Python reads the file; GitHub does not need local filesystem access. When
-   `create_blob` accepts `content` with base64 encoding, expose the complete
-   payload in the intermediate Python tool result and immediately pass that
-   exact value unchanged as the GitHub argument. This is the supported
-   pathless handoff. For candidates, make the real upload immediately after
-   the minimum pre-upload gate and before full browser QA.
-2. **Do not stop at anticipated limitations.** Do not reject a payload based
-   on a presumed size, shortened preview, absent path parameter, or separate
-   Python/GitHub environments. Do not label a file `NOT ATTEMPTED` until the
-   exact handoff was tried. If the call returns an error, missing SHA, or
-   mismatched SHA, preserve the actual response and make one corrected retry
-   from the saved bytes as specified in the evidence contract.
-3. **Use another bridge only after a demonstrated failure.** If the schema
-   lacks `content`, or the actual handoff/call demonstrates a payload or
-   transport limit, check for a documented, already-authorized raw-byte Git
-   Data API client or Git CLI route. Never search for, print, copy, or ask the
-   user to supply credentials. Do not switch to text conversion, the Contents
-   API, another worker/executor, or an undocumented bridge. Record the exact
-   evidence. If no supported route remains after the concrete attempt and
-   bounded recovery, mark only that file `BLOCKED` and continue independent
-   safe work; do not call it a GitHub rejection unless GitHub returned one.
-4. **Separate attempted from unattempted.** In the checkpoint, record each
-   file's path, raw byte count, SHA-256, expected blob SHA, transfer method,
-   attempt number, whether a tool call was actually issued, exact response or
-   exception, returned blob SHA, and status. Use `NOT ATTEMPTED` only when no
-   call was issued; include the concrete reason. Never report only “transfer
-   failed,” “tool unavailable,” or “could not publish.” Do not include
-   base64 or credentials in the checkpoint or user-facing report.
-5. **Continue by phase.** A candidate-upload failure does not cancel full QA
-   against the frozen local bytes, evidence preparation, or the remaining
-   independent uploads. Record candidate checkpoint status before starting
-   full QA. Attempt evidence publication after full QA passes even if the
-   candidate checkpoint is still pending, while the live lock authorizes the
-   write. Do not create an incomplete required tree or send the nonce until
-   both complete private ref updates have succeeded and QA is `PASS`.
-6. **Respect the lock boundary.** Recheck the same assignment and lock before
-   each private ref update. The lock has no renewal; once expired or replaced,
-   stop production writes and continue only local QA, packaging, and reporting.
-   Resume publication only after rereading live state and obtaining a valid
-   lock under the lock protocol.
-
-An actual GitHub failure, a runtime handoff limitation, a local encoding
-mismatch, and an unattempted call are different conditions; preserve the
-evidence needed to tell them apart. A later continuation should resume the
-first incomplete checkpointed phase, not repeat successful generation or QA.
-
-For raw-byte preparation, exact tool handoff, blob identity, complete-tree construction, and non-forced ref updates, follow the single authoritative procedure in [the evidence contract](evidence-contracts.md). Do not read blobs back. Read a ref only after a conflict or ambiguous timeout. Keep base64 out of user-facing chat; it may appear only in the intermediate tool result needed for the GitHub argument.
-
-If a completed capability check establishes that Python or Chromium is unavailable, continue only the work that the remaining capabilities support. If files can still be written, generate and deliver them with unsupported exact-byte or browser checks marked BLOCKED and an appropriate PARTIAL/BLOCKED status; do not infer a pass. If the analysis service itself transiently errors, use the recovery procedure above before deciding that a capability is unavailable. If output storage is blocked, stop before source research and generation. Never infer a browser pass from HTML source or screenshots from another session.
+If a payload is demonstrably omitted or truncated, use the bounded per-file recovery in the evidence contract and record the observed output limitation. If a blob call fails or its SHA is wrong, retry that file once from the saved raw bytes, then continue the remaining independent files. Keep QA, evidence preparation, and other safe work moving after an upload failure. Do not create a partial required tree; commit only after all required blob SHAs match. Recheck the live lock before each private ref update and withhold the nonce until both private commits succeed.
 
 ## Native QA implementation
 
