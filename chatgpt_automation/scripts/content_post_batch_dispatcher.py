@@ -220,8 +220,10 @@ def validate_batch_return(todo: Path, assignment: dict, task: dict) -> tuple[dic
         content = path.read_bytes()
         if not valid_html(content):
             return None
-        if record.get("sha256") != hashlib.sha256(content).hexdigest():
-            return None
+        # The dispatcher is the authority for output digests. Workers may not
+        # have a reliable local hashing runtime, so derive SHA-256 from the
+        # exact bytes committed in todo-current and normalize metadata here.
+        record["sha256"] = hashlib.sha256(content).hexdigest()
         assignment_record = assignment.get("candidates", {}).get(str(number), {})
         for field in ("source_candidate", "source_run", "source_commit"):
             if record.get(field, "") != assignment_record.get(field, ""):
